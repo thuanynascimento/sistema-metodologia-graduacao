@@ -1,0 +1,21 @@
+rules_version = '2';
+
+// Só os professores listados abaixo conseguem ler e gravar os dados.
+// Troque os e-mails de exemplo pelos e-mails reais dos professores
+// e publique estas regras no Console do Firebase (Firestore → Regras).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function professor() {
+      return request.auth != null
+        && request.auth.token.email in [
+          'professor1@exemplo.com',
+          'professor2@exemplo.com'
+        ];
+    }
+
+    match /{colecao}/{doc} {
+      allow read, write: if professor()
+        && colecao in ['requisitos', 'alunos', 'planos'];
+    }
+  }
+}

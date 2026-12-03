@@ -1,0 +1,636 @@
+import { store, COLLECTIONS } from './store.js';
+import { BELTS, beltById, beltIndex, nextBelt, beltHtml } from './belts.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const app = $('#app');
+const modalRoot = $('#modal-root');
+
+const data = { requisitos: [], alunos: [], planos: [] };
+const loaded = new Set();
+const ui = { busca: '' };
+let unsubs = [];
+
+// ---------- utilidades ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nl2br = (s) => esc(s).replace(/\n/g, '<br>');
+const fmtData = (iso) => {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+};
+const fmtQuando = (ts) => (ts ? new Date(ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+const hojeISO = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+const byOrdem = (a, b) => (a.ordem ?? a.criadoEm ?? 0) - (b.ordem ?? b.criadoEm ?? 0);
+
+const reqsDaFaixa = (faixaId) => data.requisitos.filter((r) => r.faixaId === faixaId).sort(byOrdem);
+const alunosDaFaixa = (faixaId) => data.alunos.filter((a) => a.faixaId === faixaId).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+function progresso(aluno) {
+  const reqs = reqsDaFaixa(aluno.faixaId);
+  const feitos = reqs.filter((r) => aluno.concluidos?.[r.id]).length;
+  return { feitos, total: reqs.length, pct: reqs.length ? Math.round((feitos / reqs.length) * 100) : 0 };
+}
+
+function toast(msg) {
+  document.querySelectorAll('.toast').forEach((el) => el.remove());
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.classList.add('show'), 10);
+  setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 2600);
+}
+
+async function salvar(promise, ok) {
+  try {
+    await promise;
+    if (ok) toast(ok);
+  } catch (e) {
+    console.error(e);
+    toast(e?.code === 'permission-denied' ? 'Sem permissão: seu e-mail não está liberado.' : 'Não foi possível salvar. Tente de novo.');
+  }
+}
+
+// ---------- modal ----------
+function openModal(html, onMount) {
+  modalRoot.innerHTML = `<div class="sheet-backdrop"><div class="sheet" role="dialog" aria-modal="true">${html}</div></div>`;
+  const backdrop = $('.sheet-backdrop', modalRoot);
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
+  modalRoot.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeModal));
+  requestAnimationFrame(() => backdrop.classList.add('open'));
+  onMount?.($('.sheet', modalRoot));
+  $('input, textarea, select', modalRoot)?.focus({ preventScroll: true });
+}
+function closeModal() {
+  modalRoot.innerHTML = '';
+}
+function confirmar(titulo, texto, botao = 'Excluir') {
+  return new Promise((resolve) => {
+    openModal(`
+      <h2>${esc(titulo)}</h2>
+      <p class="muted">${esc(texto)}</p>
+      <div class="sheet-actions">
+        <button class="btn ghost" data-close>Cancelar</button>
+        <button class="btn danger" id="ok">${esc(botao)}</button>
+      </div>`, (s) => {
+      $('#ok', s).onclick = () => { closeModal(); resolve(true); };
+      s.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => resolve(false)));
+    });
+  });
+}
+
+// ---------- layout ----------
+const header = (titulo, voltar) => `
+  <header class="topbar">
+    ${voltar ? `<a class="icon-btn" href="${voltar}" aria-label="Voltar">‹</a>` : '<img class="topbar-logo" src="assets/logo-wise-bjj.png" alt="Wise BJJ">'}
+    <h1>${esc(titulo)}</h1>
+    ${store.mode === 'firebase' ? '<button class="icon-btn" id="menu" aria-label="Conta">⋯</button>' : '<span class="icon-btn"></span>'}
+  </header>
+  ${store.mode === 'local' ? '<div class="banner">Modo demonstração: os dados ficam só neste celular. Configure o Firebase para sincronizar entre os professores.</div>' : ''}`;
+
+const tabbar = (ativo) => `
+  <nav class="tabbar">
+    ${[
+      ['faixas', 'Faixas', '<path d="M3 10h18v4H3z"/><path d="M15 14l-2 6M17 14l3 5"/>'],
+      ['alunos', 'Alunos', '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'],
+      ['planos', 'Planos de aula', '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>'],
+    ].map(([id, nome, svg]) => `
+      <a href="#/${id}" class="${ativo === id ? 'active' : ''}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>
+        <span>${nome}</span>
+      </a>`).join('')}
+  </nav>`;
+
+const progressBar = (p) => `<div class="progress"><span style="width:${p.pct}%"></span></div>`;
+
+const alunoItem = (a) => {
+  const b = beltById(a.faixaId);
+  const p = progresso(a);
+  return `
+  <a class="row" href="#/aluno/${a.id}">
+    <div class="row-main">
+      <strong>${esc(a.nome)}</strong>
+      <div class="row-belt">${beltHtml(b, a.graus, 12)} <span class="muted small">${esc(b.nome)}${a.graus ? ` · ${a.graus}º grau` : ''}</span></div>
+      ${p.total ? `${progressBar(p)}<span class="muted small">${p.feitos} de ${p.total} requisitos</span>` : '<span class="muted small">Faixa sem requisitos cadastrados</span>'}
+    </div>
+    <span class="chev">›</span>
+  </a>`;
+};
+
+// ---------- telas ----------
+function telaFaixas() {
+  const grupos = [...new Set(BELTS.map((b) => b.grupo))];
+  return `${header('Faixas')}
+  <main class="content">
+    <p class="muted intro">Toque em uma faixa para cadastrar o que o aluno precisa para passar para a próxima.</p>
+    ${grupos.map((g) => `
+      <h2 class="group-title">${g === 'Infantil' ? 'Infantil (4 a 15 anos)' : g === 'Adulto' ? 'Adulto' : 'Início'}</h2>
+      <div class="list">
+        ${BELTS.filter((b) => b.grupo === g).map((b) => {
+          const nr = reqsDaFaixa(b.id).length;
+          const na = alunosDaFaixa(b.id).length;
+          return `<a class="row belt-row" href="#/faixa/${b.id}">
+            <div class="row-main">
+              ${beltHtml(b, 0, 18)}
+              <strong>${esc(b.nome)}</strong>
+              <span class="muted small">${nr} requisito${nr === 1 ? '' : 's'} · ${na} aluno${na === 1 ? '' : 's'}</span>
+            </div>
+            <span class="chev">›</span>
+          </a>`;
+        }).join('')}
+      </div>`).join('')}
+  </main>${tabbar('faixas')}`;
+}
+
+function telaFaixa(id) {
+  const b = beltById(id);
+  const prox = nextBelt(id);
+  const reqs = reqsDaFaixa(id);
+  const alunos = alunosDaFaixa(id);
+  return `${header(`Faixa ${b.nome}`, '#/faixas')}
+  <main class="content">
+    <div class="belt-hero">${beltHtml(b, 0, 34)}</div>
+    <section class="card">
+      <h2>${prox ? `Requisitos para a faixa ${esc(prox.nome)}` : 'Metas na faixa preta'}</h2>
+      ${reqs.length ? `<ol class="reqs">
+        ${reqs.map((r, i) => `<li>
+          <span class="req-text">${nl2br(r.texto)}</span>
+          <span class="req-actions">
+            <button class="mini" data-up="${r.id}" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button>
+            <button class="mini" data-down="${r.id}" ${i === reqs.length - 1 ? 'disabled' : ''} aria-label="Descer">↓</button>
+            <button class="mini" data-edit-req="${r.id}" aria-label="Editar">✎</button>
+            <button class="mini danger" data-del-req="${r.id}" aria-label="Excluir">✕</button>
+          </span>
+        </li>`).join('')}
+      </ol>` : '<p class="muted">Nenhum requisito ainda. Adicione abaixo: técnicas, tempo de treino, frequência, comportamento…</p>'}
+      <form id="form-req" class="inline-form">
+        <textarea id="novo-req" data-keep rows="2" placeholder="Ex.: Fuga de montada (upa) dos dois lados" required></textarea>
+        <button class="btn" type="submit">Adicionar</button>
+      </form>
+    </section>
+    <section class="card">
+      <h2>Alunos nesta faixa (${alunos.length})</h2>
+      ${alunos.length ? `<div class="list flush">${alunos.map(alunoItem).join('')}</div>` : '<p class="muted">Nenhum aluno nesta faixa.</p>'}
+      <button class="btn ghost full" id="add-aluno-faixa">+ Cadastrar aluno nesta faixa</button>
+    </section>
+  </main>${tabbar('faixas')}`;
+}
+
+function listaAlunosHtml() {
+  const q = ui.busca.trim().toLowerCase();
+  const lista = data.alunos
+    .filter((a) => !q || a.nome.toLowerCase().includes(q) || beltById(a.faixaId).nome.toLowerCase().includes(q))
+    .sort((a, b) => beltIndex(a.faixaId) - beltIndex(b.faixaId) || (b.graus || 0) - (a.graus || 0) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  if (!data.alunos.length) return '<p class="muted empty">Nenhum aluno cadastrado. Toque em + para começar.</p>';
+  if (!lista.length) return '<p class="muted empty">Nenhum aluno encontrado.</p>';
+  return `<div class="list">${lista.map(alunoItem).join('')}</div>`;
+}
+
+function telaAlunos() {
+  return `${header('Alunos')}
+  <main class="content">
+    <input class="search" id="busca" data-keep type="search" placeholder="Buscar por nome ou faixa" value="${esc(ui.busca)}">
+    <p class="muted small count">${data.alunos.length} aluno${data.alunos.length === 1 ? '' : 's'}</p>
+    <div id="lista-alunos">${listaAlunosHtml()}</div>
+  </main>
+  <button class="fab" id="add-aluno" aria-label="Cadastrar aluno">+</button>
+  ${tabbar('alunos')}`;
+}
+
+function telaAluno(id) {
+  const a = data.alunos.find((x) => x.id === id);
+  if (!a) return `${header('Aluno', '#/alunos')}<main class="content"><p class="muted empty">Aluno não encontrado.</p></main>${tabbar('alunos')}`;
+  const b = beltById(a.faixaId);
+  const prox = nextBelt(a.faixaId);
+  const reqs = reqsDaFaixa(a.faixaId);
+  const p = progresso(a);
+  const hist = [...(a.historico || [])].sort((x, y) => (y.data || '').localeCompare(x.data || ''));
+  return `${header(a.nome, '#/alunos')}
+  <main class="content">
+    <section class="card aluno-head">
+      ${beltHtml(b, a.graus, 30)}
+      <div class="aluno-belt">
+        <strong>Faixa ${esc(b.nome)}</strong>
+        ${a.nascimento ? `<span class="muted small">Nascimento: ${fmtData(a.nascimento)}</span>` : ''}
+      </div>
+      <div class="graus" aria-label="Graus">
+        <span class="muted small">Graus</span>
+        ${[1, 2, 3, 4].map((g) => `<button class="grau ${(a.graus || 0) >= g ? 'on' : ''}" data-grau="${g}" aria-label="${g} grau">${g}</button>`).join('')}
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>${prox ? `Para a faixa ${esc(prox.nome)}` : 'Metas na faixa preta'}</h2>
+      ${reqs.length ? `${progressBar(p)}<p class="muted small">${p.feitos} de ${p.total} requisitos · ${p.pct}%</p>
+        <ul class="checklist">
+          ${reqs.map((r) => `<li><label>
+            <input type="checkbox" data-req="${r.id}" ${a.concluidos?.[r.id] ? 'checked' : ''}>
+            <span>${nl2br(r.texto)}</span>
+          </label></li>`).join('')}
+        </ul>`
+        : `<p class="muted">A faixa ${esc(b.nome)} ainda não tem requisitos. <a href="#/faixa/${b.id}">Cadastrar requisitos</a></p>`}
+      ${prox ? `<button class="btn full ${p.total && p.pct === 100 ? '' : 'ghost'}" id="promover">Graduar aluno</button>` : ''}
+    </section>
+
+    <section class="card">
+      <h2>Observações</h2>
+      <textarea id="obs" data-keep rows="4" placeholder="Pontos a melhorar, lesões, combinados…">${esc(a.observacoes)}</textarea>
+      <button class="btn ghost" id="salvar-obs">Salvar observações</button>
+    </section>
+
+    ${hist.length ? `<section class="card">
+      <h2>Histórico de graduação</h2>
+      <ul class="hist">${hist.map((h) => `<li>${beltHtml(beltById(h.faixaId), 0, 10)} <span>${esc(beltById(h.faixaId).nome)}</span> <span class="muted small">${fmtData(h.data)}</span></li>`).join('')}</ul>
+    </section>` : ''}
+
+    <div class="row-actions">
+      <button class="btn ghost" id="editar-aluno">Editar dados</button>
+      <button class="btn ghost danger-text" id="excluir-aluno">Excluir aluno</button>
+    </div>
+  </main>${tabbar('alunos')}`;
+}
+
+const SECOES_PLANO = [
+  ['aquecimento', 'Aquecimento'],
+  ['tecnica', 'Técnica'],
+  ['drills', 'Drills / repetição'],
+  ['especifico', 'Treino específico'],
+  ['rola', 'Rola'],
+  ['observacoes', 'Observações'],
+];
+
+function telaPlanos() {
+  const lista = [...data.planos].sort((a, b) => (b.data || '').localeCompare(a.data || '') || (b.atualizadoEm || 0) - (a.atualizadoEm || 0));
+  const hoje = hojeISO();
+  return `${header('Planos de aula')}
+  <main class="content">
+    ${lista.length ? `<div class="list">${lista.map((p) => `
+      <a class="row" href="#/plano/${p.id}">
+        <div class="row-main">
+          <span class="date-chip ${p.data === hoje ? 'today' : ''}">${p.data === hoje ? 'Hoje' : fmtData(p.data)}</span>
+          <strong>${esc(p.titulo)}</strong>
+          ${p.turma ? `<span class="muted small">${esc(p.turma)}</span>` : ''}
+          <span class="muted small">Atualizado por ${esc(p.autor || '—')} · ${fmtQuando(p.atualizadoEm)}</span>
+        </div>
+        <span class="chev">›</span>
+      </a>`).join('')}</div>`
+      : '<p class="muted empty">Nenhum plano de aula ainda. Toque em + para criar o primeiro: ele aparece na hora no celular do outro professor.</p>'}
+  </main>
+  <button class="fab" id="add-plano" aria-label="Novo plano de aula">+</button>
+  ${tabbar('planos')}`;
+}
+
+function telaPlano(id) {
+  const p = data.planos.find((x) => x.id === id);
+  if (!p) return `${header('Plano de aula', '#/planos')}<main class="content"><p class="muted empty">Plano não encontrado.</p></main>${tabbar('planos')}`;
+  const secoes = SECOES_PLANO.filter(([k]) => p[k]?.trim());
+  return `${header('Plano de aula', '#/planos')}
+  <main class="content">
+    <section class="card">
+      <span class="date-chip">${fmtData(p.data)}</span>
+      <h2 class="plano-titulo">${esc(p.titulo)}</h2>
+      ${p.turma ? `<p class="muted">Turma: ${esc(p.turma)}</p>` : ''}
+    </section>
+    ${secoes.length ? secoes.map(([k, nome]) => `<section class="card"><h3>${nome}</h3><p>${nl2br(p[k])}</p></section>`).join('') : '<p class="muted empty">Plano sem conteúdo. Toque em Editar.</p>'}
+    <p class="muted small center">Atualizado por ${esc(p.autor || '—')} em ${fmtQuando(p.atualizadoEm)}</p>
+    <div class="row-actions">
+      <button class="btn" id="editar-plano">Editar</button>
+      <button class="btn ghost" id="duplicar-plano">Duplicar</button>
+      <button class="btn ghost danger-text" id="excluir-plano">Excluir</button>
+    </div>
+  </main>${tabbar('planos')}`;
+}
+
+function telaLogin() {
+  return `<main class="login">
+    <div class="login-card">
+      <img src="assets/logo-wise-bjj.png" alt="Wise BJJ" class="login-logo">
+      <p class="tagline">GRADUAÇÃO E PLANOS DE AULA</p>
+      <form id="form-login">
+        <input id="l-nome" type="text" placeholder="Seu nome" autocomplete="name" hidden>
+        <input id="l-email" type="email" placeholder="Seu e-mail" autocomplete="email" required>
+        <input id="l-senha" type="password" placeholder="Senha" autocomplete="current-password" minlength="6" required>
+        <button class="btn full big" type="submit" id="l-btn">Entrar</button>
+      </form>
+      <button class="link" id="l-toggle">Primeira vez? Criar conta</button>
+      <button class="link" id="l-reset">Esqueci a senha</button>
+      <p class="muted small" id="l-msg"></p>
+    </div>
+  </main>`;
+}
+
+// ---------- formulários ----------
+function formAluno(aluno, faixaPadrao) {
+  const a = aluno || { faixaId: faixaPadrao || 'branca', graus: 0 };
+  openModal(`
+    <h2>${aluno ? 'Editar aluno' : 'Novo aluno'}</h2>
+    <form id="f-aluno" class="form">
+      <label>Nome<input name="nome" required value="${esc(a.nome)}" autocomplete="off"></label>
+      <label>Faixa<select name="faixaId">${BELTS.map((b) => `<option value="${b.id}" ${b.id === a.faixaId ? 'selected' : ''}>${esc(b.nome)}</option>`).join('')}</select></label>
+      <label>Graus<select name="graus">${[0, 1, 2, 3, 4].map((g) => `<option value="${g}" ${g === (a.graus || 0) ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
+      <label>Data de nascimento (opcional)<input type="date" name="nascimento" value="${esc(a.nascimento)}"></label>
+      ${aluno ? '' : '<label>Observações (opcional)<textarea name="observacoes" rows="3"></textarea></label>'}
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button class="btn" type="submit">Salvar</button>
+      </div>
+    </form>`, (s) => {
+    $('#f-aluno', s).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      const dados = { nome: f.nome.trim(), faixaId: f.faixaId, graus: Number(f.graus), nascimento: f.nascimento || '' };
+      closeModal();
+      if (aluno) {
+        await salvar(store.update('alunos', aluno.id, dados), 'Aluno atualizado');
+      } else {
+        dados.observacoes = f.observacoes || '';
+        dados.concluidos = {};
+        dados.historico = [{ faixaId: dados.faixaId, data: hojeISO() }];
+        await salvar(store.add('alunos', dados), 'Aluno cadastrado');
+      }
+    };
+  });
+}
+
+function formPlano(plano, copia) {
+  const p = plano || { data: hojeISO() };
+  openModal(`
+    <h2>${plano && !copia ? 'Editar plano de aula' : 'Novo plano de aula'}</h2>
+    <form id="f-plano" class="form">
+      <label>Título<input name="titulo" required value="${esc(p.titulo)}" placeholder="Ex.: Passagem de guarda – toreando"></label>
+      <div class="two">
+        <label>Data<input type="date" name="data" required value="${esc(copia ? hojeISO() : p.data)}"></label>
+        <label>Turma<input name="turma" value="${esc(p.turma)}" placeholder="Ex.: Kids, Adulto"></label>
+      </div>
+      ${SECOES_PLANO.map(([k, nome]) => `<label>${nome}<textarea name="${k}" rows="3">${esc(p[k])}</textarea></label>`).join('')}
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button class="btn" type="submit">Salvar</button>
+      </div>
+    </form>`, (s) => {
+    $('#f-plano', s).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      closeModal();
+      if (plano && !copia) {
+        await salvar(store.update('planos', plano.id, f), 'Plano salvo');
+      } else {
+        try {
+          const id = await store.add('planos', f);
+          toast('Plano criado');
+          location.hash = `#/plano/${id}`;
+        } catch (err) { salvar(Promise.reject(err)); }
+      }
+    };
+  });
+}
+
+function formRequisito(r) {
+  openModal(`
+    <h2>Editar requisito</h2>
+    <form id="f-req" class="form">
+      <textarea name="texto" rows="4" required>${esc(r.texto)}</textarea>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button class="btn" type="submit">Salvar</button>
+      </div>
+    </form>`, (s) => {
+    $('#f-req', s).onsubmit = (e) => {
+      e.preventDefault();
+      const texto = new FormData(e.target).get('texto').trim();
+      closeModal();
+      if (texto) salvar(store.update('requisitos', r.id, { texto }));
+    };
+  });
+}
+
+function formPromover(a) {
+  const prox = nextBelt(a.faixaId);
+  const p = progresso(a);
+  openModal(`
+    <h2>Graduar ${esc(a.nome)}</h2>
+    ${p.total && p.pct < 100 ? `<p class="warn">Atenção: ${p.total - p.feitos} requisito(s) ainda não marcado(s).</p>` : ''}
+    <form id="f-prom" class="form">
+      <label>Nova faixa<select name="faixaId">${BELTS.slice(beltIndex(a.faixaId) + 1).map((b) => `<option value="${b.id}" ${b.id === prox.id ? 'selected' : ''}>${esc(b.nome)}</option>`).join('')}</select></label>
+      <label>Data da graduação<input type="date" name="data" value="${hojeISO()}" required></label>
+      <p class="muted small">Os graus voltam para zero. Para alunos que chegam aos 16 anos, escolha a faixa adulta correspondente.</p>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button class="btn" type="submit">Graduar</button>
+      </div>
+    </form>`, (s) => {
+    $('#f-prom', s).onsubmit = (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      closeModal();
+      const historico = [...(a.historico || []), { faixaId: f.faixaId, data: f.data }];
+      salvar(store.update('alunos', a.id, { faixaId: f.faixaId, graus: 0, historico }), `Parabéns! Agora é faixa ${beltById(f.faixaId).nome}`);
+    };
+  });
+}
+
+function menuConta() {
+  openModal(`
+    <h2>Conta</h2>
+    <p class="muted">Conectado como ${esc(store.user?.nome)}<br><span class="small">${esc(store.user?.email)}</span></p>
+    <div class="sheet-actions">
+      <button class="btn ghost" data-close>Fechar</button>
+      <button class="btn danger" id="sair">Sair</button>
+    </div>`, (s) => {
+    $('#sair', s).onclick = () => { closeModal(); store.logout(); };
+  });
+}
+
+// ---------- eventos por tela ----------
+function bind(rota, param) {
+  $('#menu')?.addEventListener('click', menuConta);
+
+  if (rota === 'faixa') {
+    $('#form-req').onsubmit = async (e) => {
+      e.preventDefault();
+      const el = $('#novo-req');
+      const texto = el.value.trim();
+      if (!texto) return;
+      el.value = '';
+      await salvar(store.add('requisitos', { faixaId: param, texto, ordem: Date.now() }));
+    };
+    $('#add-aluno-faixa').onclick = () => formAluno(null, param);
+    const reqs = reqsDaFaixa(param);
+    app.querySelectorAll('[data-edit-req]').forEach((b) => (b.onclick = () => formRequisito(reqs.find((r) => r.id === b.dataset.editReq))));
+    app.querySelectorAll('[data-del-req]').forEach((b) => (b.onclick = async () => {
+      if (await confirmar('Excluir requisito?', reqs.find((r) => r.id === b.dataset.delReq)?.texto || '')) salvar(store.remove('requisitos', b.dataset.delReq));
+    }));
+    const mover = (id, dir) => {
+      const i = reqs.findIndex((r) => r.id === id);
+      const j = i + dir;
+      if (j < 0 || j >= reqs.length) return;
+      const oi = reqs[i].ordem ?? reqs[i].criadoEm ?? i;
+      let oj = reqs[j].ordem ?? reqs[j].criadoEm ?? j;
+      if (oi === oj) oj += dir;
+      salvar(Promise.all([store.update('requisitos', reqs[i].id, { ordem: oj }), store.update('requisitos', reqs[j].id, { ordem: oi })]));
+    };
+    app.querySelectorAll('[data-up]').forEach((b) => (b.onclick = () => mover(b.dataset.up, -1)));
+    app.querySelectorAll('[data-down]').forEach((b) => (b.onclick = () => mover(b.dataset.down, 1)));
+  }
+
+  if (rota === 'alunos') {
+    $('#busca').oninput = (e) => { ui.busca = e.target.value; $('#lista-alunos').innerHTML = listaAlunosHtml(); };
+    $('#add-aluno').onclick = () => formAluno();
+  }
+
+  if (rota === 'aluno') {
+    const a = data.alunos.find((x) => x.id === param);
+    if (!a) return;
+    app.querySelectorAll('[data-req]').forEach((cb) => (cb.onchange = () => salvar(store.update('alunos', a.id, { [`concluidos.${cb.dataset.req}`]: cb.checked }))));
+    app.querySelectorAll('[data-grau]').forEach((b) => (b.onclick = () => {
+      const g = Number(b.dataset.grau);
+      salvar(store.update('alunos', a.id, { graus: (a.graus || 0) === g ? g - 1 : g }));
+    }));
+    $('#promover')?.addEventListener('click', () => formPromover(a));
+    $('#salvar-obs').onclick = () => salvar(store.update('alunos', a.id, { observacoes: $('#obs').value }), 'Observações salvas');
+    $('#editar-aluno').onclick = () => formAluno(a);
+    $('#excluir-aluno').onclick = async () => {
+      if (await confirmar(`Excluir ${a.nome}?`, 'Todos os dados de graduação deste aluno serão apagados.')) {
+        await salvar(store.remove('alunos', a.id), 'Aluno excluído');
+        location.hash = '#/alunos';
+      }
+    };
+  }
+
+  if (rota === 'planos') $('#add-plano').onclick = () => formPlano();
+
+  if (rota === 'plano') {
+    const p = data.planos.find((x) => x.id === param);
+    if (!p) return;
+    $('#editar-plano').onclick = () => formPlano(p);
+    $('#duplicar-plano').onclick = () => formPlano({ ...p, titulo: `${p.titulo} (cópia)` }, true);
+    $('#excluir-plano').onclick = async () => {
+      if (await confirmar('Excluir plano de aula?', p.titulo)) {
+        await salvar(store.remove('planos', p.id), 'Plano excluído');
+        location.hash = '#/planos';
+      }
+    };
+  }
+}
+
+function bindLogin() {
+  let criando = false;
+  const msg = (t) => ($('#l-msg').textContent = t);
+  $('#l-toggle').onclick = () => {
+    criando = !criando;
+    $('#l-nome').hidden = !criando;
+    $('#l-nome').required = criando;
+    $('#l-btn').textContent = criando ? 'Criar conta' : 'Entrar';
+    $('#l-toggle').textContent = criando ? 'Já tenho conta. Entrar' : 'Primeira vez? Criar conta';
+    msg('');
+  };
+  $('#l-reset').onclick = async () => {
+    const email = $('#l-email').value.trim();
+    if (!email) return msg('Digite seu e-mail acima e toque de novo em "Esqueci a senha".');
+    try { await store.resetPassword(email); msg('Enviamos um link para redefinir a senha no seu e-mail.'); } catch { msg('Não foi possível enviar. Confira o e-mail.'); }
+  };
+  $('#form-login').onsubmit = async (e) => {
+    e.preventDefault();
+    const email = $('#l-email').value.trim();
+    const senha = $('#l-senha').value;
+    $('#l-btn').disabled = true;
+    msg('');
+    try {
+      if (criando) await store.signup($('#l-nome').value.trim(), email, senha);
+      else await store.login(email, senha);
+    } catch (err) {
+      const c = err?.code || '';
+      msg(c.includes('email-already') ? 'Este e-mail já tem conta. Toque em "Já tenho conta".'
+        : c.includes('weak-password') ? 'A senha precisa ter pelo menos 6 caracteres.'
+        : c.includes('invalid') || c.includes('wrong') || c.includes('not-found') ? 'E-mail ou senha incorretos.'
+        : 'Não foi possível entrar. Verifique a internet e tente de novo.');
+    } finally {
+      const b = $('#l-btn');
+      if (b) b.disabled = false;
+    }
+  };
+}
+
+// ---------- roteamento e renderização ----------
+function rotaAtual() {
+  const [, rota = 'faixas', param] = (location.hash || '#/faixas').split('/');
+  return { rota, param: param && decodeURIComponent(param) };
+}
+
+function render() {
+  if (store.mode === 'firebase' && !store.user) {
+    if (!$('#form-login')) { app.innerHTML = telaLogin(); bindLogin(); }
+    return;
+  }
+  const { rota, param } = rotaAtual();
+  // Preserva o que estiver sendo digitado quando chegam dados novos do outro professor.
+  const keep = {};
+  app.querySelectorAll('[data-keep]').forEach((el) => (keep[el.id] = el.value));
+  const focoId = document.activeElement?.id;
+  const sel = document.activeElement?.selectionStart;
+
+  const telas = {
+    faixas: telaFaixas,
+    faixa: () => telaFaixa(param),
+    alunos: telaAlunos,
+    aluno: () => telaAluno(param),
+    planos: telaPlanos,
+    plano: () => telaPlano(param),
+  };
+  const carregando = loaded.size < COLLECTIONS.length;
+  app.innerHTML = carregando ? '<div class="loading"><img src="assets/logo-wise-bjj.png" alt="Wise BJJ"></div>' : (telas[rota] || telaFaixas)();
+  if (carregando) return;
+
+  for (const [id, v] of Object.entries(keep)) {
+    const el = document.getElementById(id);
+    if (el && el.value !== v && id !== 'busca') el.value = v;
+  }
+  if (focoId) {
+    const el = document.getElementById(focoId);
+    if (el) { el.focus({ preventScroll: true }); try { if (sel != null) el.setSelectionRange(sel, sel); } catch {} }
+  }
+  bind(rota, param);
+}
+
+let ultimaRota = '';
+window.addEventListener('hashchange', () => {
+  closeModal();
+  render();
+  const r = location.hash;
+  if (r !== ultimaRota) window.scrollTo(0, 0);
+  ultimaRota = r;
+});
+window.addEventListener('store-error', (e) => {
+  if (e.detail?.code === 'permission-denied') toast('Seu e-mail não está liberado para acessar os dados. Fale com a administradora.');
+});
+
+function startData() {
+  unsubs.forEach((u) => u());
+  loaded.clear();
+  unsubs = COLLECTIONS.map((col) => store.subscribe(col, (rows) => {
+    data[col] = rows;
+    loaded.add(col);
+    render();
+  }));
+}
+
+store.init((user) => {
+  if (user) startData();
+  else {
+    unsubs.forEach((u) => u());
+    unsubs = [];
+    COLLECTIONS.forEach((c) => (data[c] = []));
+    loaded.clear();
+    app.innerHTML = '';
+  }
+  render();
+}).catch((e) => {
+  console.error(e);
+  app.innerHTML = '<main class="content"><p class="empty">Não foi possível iniciar o app. Verifique a internet e a configuração do Firebase.</p></main>';
+});
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
