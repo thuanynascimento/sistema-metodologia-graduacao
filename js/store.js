@@ -28,6 +28,13 @@ export const store = {
   add: (col, data) => impl.add(col, { ...data, criadoEm: Date.now(), atualizadoEm: Date.now(), autor: store.user?.nome || '' }),
   update: (col, id, patch) => impl.update(col, id, { ...patch, atualizadoEm: Date.now(), autor: store.user?.nome || '' }),
   remove: (col, id) => impl.remove(col, id),
+  // Controle de acesso (só no modo Firebase).
+  checkAccess: () => impl.checkAccess(),
+  watchOwnAccess: (cb) => impl.watchOwnAccess(cb),
+  requestAccess: () => impl.requestAccess(),
+  approve: (email, nome) => impl.approve(email, nome),
+  deny: (email) => impl.deny(email),
+  revoke: (email) => impl.revoke(email),
   login: (email, senha) => impl.login(email, senha),
   signup: (nome, email, senha) => impl.signup(nome, email, senha),
   resetPassword: (email) => impl.resetPassword(email),
@@ -48,6 +55,8 @@ async function firebaseImpl(onAuth) {
   });
   const auth = au.getAuth(app);
   au.onAuthStateChanged(auth, (u) => {
+    // Ao criar conta, o nome chega logo depois (signup chama onAuth de novo); ignoramos o evento sem nome.
+    if (u && !u.displayName && store.criandoConta) return;
     store.user = u ? { email: u.email, nome: u.displayName || u.email.split('@')[0] } : null;
     onAuth(store.user);
   });
@@ -63,14 +72,59 @@ async function firebaseImpl(onAuth) {
         },
       );
     },
+    // Descobre se o usuário é administrador (pode ler os pedidos) e se está liberado.
+    // Guarda o último resultado para o app abrir mesmo sem internet.
+    async checkAccess() {
+      const email = store.user.email.toLowerCase();
+      const cacheKey = `wisebjj:acesso:${email}`;
+      const negado = (e) => e?.code === 'permission-denied';
+      let admin = false;
+      let liberado = false;
+      try {
+        await fs.getDocsFromServer(fs.query(fs.collection(db, 'pedidos'), fs.limit(1)));
+        admin = true;
+        liberado = true;
+      } catch (e) {
+        if (!negado(e)) return JSON.parse(localStorage.getItem(cacheKey) || '{"admin":false,"liberado":false}');
+      }
+      if (!admin) {
+        try {
+          liberado = (await fs.getDocFromServer(fs.doc(db, 'acessos', email))).exists();
+        } catch (e) {
+          if (!negado(e)) return JSON.parse(localStorage.getItem(cacheKey) || '{"admin":false,"liberado":false}');
+        }
+      }
+      localStorage.setItem(cacheKey, JSON.stringify({ admin, liberado }));
+      return { admin, liberado };
+    },
+    watchOwnAccess(cb) {
+      const email = store.user.email.toLowerCase();
+      return fs.onSnapshot(fs.doc(db, 'acessos', email), (d) => cb(d.exists()), () => {});
+    },
+    requestAccess() {
+      const email = store.user.email.toLowerCase();
+      return fs.setDoc(fs.doc(db, 'pedidos', email), { email, nome: store.user.nome, criadoEm: Date.now() });
+    },
+    async approve(email, nome) {
+      email = email.trim().toLowerCase();
+      await fs.setDoc(fs.doc(db, 'acessos', email), { email, nome: nome || email, liberadoEm: Date.now(), liberadoPor: store.user.nome });
+      await fs.deleteDoc(fs.doc(db, 'pedidos', email)).catch(() => {});
+    },
+    deny: (email) => fs.deleteDoc(fs.doc(db, 'pedidos', email)),
+    revoke: (email) => fs.deleteDoc(fs.doc(db, 'acessos', email)),
     add: (col, data) => fs.addDoc(fs.collection(db, col), data).then((r) => r.id),
     update: (col, id, patch) => fs.updateDoc(fs.doc(db, col, id), patch),
     remove: (col, id) => fs.deleteDoc(fs.doc(db, col, id)),
     login: (email, senha) => au.signInWithEmailAndPassword(auth, email, senha),
     async signup(nome, email, senha) {
-      const cred = await au.createUserWithEmailAndPassword(auth, email, senha);
-      await au.updateProfile(cred.user, { displayName: nome });
-      store.user = { email, nome };
+      store.criandoConta = true;
+      try {
+        const cred = await au.createUserWithEmailAndPassword(auth, email, senha);
+        await au.updateProfile(cred.user, { displayName: nome });
+        store.user = { email: cred.user.email, nome };
+      } finally {
+        store.criandoConta = false;
+      }
       onAuth(store.user);
     },
     resetPassword: (email) => au.sendPasswordResetEmail(auth, email),
@@ -122,5 +176,8 @@ function localImpl() {
       write(col, read(col).filter((r) => r.id !== id));
     },
     async login() {}, async signup() {}, async resetPassword() {}, async logout() {},
+    async checkAccess() { return { admin: false, liberado: true }; },
+    watchOwnAccess() { return () => {}; },
+    async requestAccess() {}, async approve() {}, async deny() {}, async revoke() {},
   };
 }

@@ -5,7 +5,9 @@ const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
 const modalRoot = $('#modal-root');
 
-const data = { requisitos: [], alunos: [], planos: [] };
+const data = { requisitos: [], alunos: [], planos: [], acessos: [], pedidos: [] };
+const acesso = { estado: 'verificando', admin: false }; // verificando | liberado | aguardando
+let unsubAcesso = null;
 const loaded = new Set();
 const ui = { busca: '' };
 let unsubs = [];
@@ -124,6 +126,7 @@ function telaFaixas() {
   const grupos = [...new Set(BELTS.map((b) => b.grupo))];
   return `${header('Faixas')}
   <main class="content">
+    ${acesso.admin && data.pedidos.length ? `<a class="alert" href="#/acessos"><strong>${data.pedidos.length} pedido${data.pedidos.length > 1 ? 's' : ''} de acesso</strong> aguardando sua aprovação ›</a>` : ''}
     <p class="muted intro">Toque em uma faixa para cadastrar o que o aluno precisa para passar para a próxima.</p>
     ${grupos.map((g) => `
       <h2 class="group-title">${g === 'Infantil' ? 'Infantil (4 a 15 anos)' : g === 'Adulto' ? 'Adulto' : 'Início'}</h2>
@@ -435,6 +438,7 @@ function menuConta() {
   openModal(`
     <h2>Conta</h2>
     <p class="muted">Conectado como ${esc(store.user?.nome)}<br><span class="small">${esc(store.user?.email)}</span></p>
+    ${acesso.admin ? `<a class="btn ghost full" href="#/acessos">Gerenciar acessos${data.pedidos.length ? ` (${data.pedidos.length} pedido${data.pedidos.length > 1 ? 's' : ''})` : ''}</a>` : ''}
     <div class="sheet-actions">
       <button class="btn ghost" data-close>Fechar</button>
       <button class="btn danger" id="sair">Sair</button>
@@ -553,6 +557,77 @@ function bindLogin() {
   };
 }
 
+// ---------- acessos ----------
+function telaAguardando() {
+  return `<main class="login">
+    <div class="login-card">
+      <img src="assets/logo-wise-bjj.png" alt="Wise BJJ" class="login-logo">
+      <h2 class="wait-title">Aguardando liberação</h2>
+      <p class="muted">Olá, ${esc(store.user?.nome)}! Seu pedido de acesso foi enviado para a administradora do app.</p>
+      <p class="muted small">Assim que ela aprovar, o app abre sozinho aqui.<br>${esc(store.user?.email)}</p>
+      <button class="btn full" id="w-check">Verificar de novo</button>
+      <button class="link" id="w-sair">Sair</button>
+    </div>
+  </main>`;
+}
+
+function telaAcessos() {
+  if (!acesso.admin) return `${header('Acessos', '#/faixas')}<main class="content"><p class="muted empty">Só a administradora pode gerenciar acessos.</p></main>${tabbar('')}`;
+  const pedidos = [...data.pedidos].sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
+  const acessos = [...data.acessos].sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+  return `${header('Gerenciar acessos', '#/faixas')}
+  <main class="content">
+    <section class="card">
+      <h2>Pedidos aguardando (${pedidos.length})</h2>
+      ${pedidos.length ? `<ul class="people">${pedidos.map((p) => `<li>
+        <div><strong>${esc(p.nome)}</strong><span class="muted small">${esc(p.email)}</span></div>
+        <span class="people-actions">
+          <button class="btn small-btn" data-aprovar="${esc(p.email)}">Aprovar</button>
+          <button class="btn ghost small-btn danger-text" data-recusar="${esc(p.email)}">Recusar</button>
+        </span>
+      </li>`).join('')}</ul>` : '<p class="muted">Nenhum pedido no momento. Quando alguém criar conta no app, o pedido aparece aqui.</p>'}
+    </section>
+    <section class="card">
+      <h2>Com acesso (${acessos.length + 1})</h2>
+      <ul class="people">
+        <li><div><strong>${esc(store.user.nome)} (você)</strong><span class="muted small">Administradora</span></div></li>
+        ${acessos.map((a) => `<li>
+          <div><strong>${esc(a.nome)}</strong><span class="muted small">${esc(a.email)}</span></div>
+          <button class="btn ghost small-btn danger-text" data-remover="${esc(a.email)}">Remover</button>
+        </li>`).join('')}
+      </ul>
+    </section>
+    <section class="card">
+      <h2>Liberar um e-mail</h2>
+      <p class="muted small">Também dá para liberar antes de a pessoa criar a conta.</p>
+      <form id="f-liberar" class="form">
+        <input name="nome" placeholder="Nome" required>
+        <input name="email" type="email" placeholder="E-mail" required autocapitalize="off">
+        <button class="btn" type="submit">Liberar acesso</button>
+      </form>
+    </section>
+  </main>${tabbar('')}`;
+}
+
+function bindAcessos() {
+  app.querySelectorAll('[data-aprovar]').forEach((b) => (b.onclick = () => {
+    const p = data.pedidos.find((x) => x.email === b.dataset.aprovar);
+    salvar(store.approve(p.email, p.nome), `${p.nome} agora tem acesso`);
+  }));
+  app.querySelectorAll('[data-recusar]').forEach((b) => (b.onclick = async () => {
+    if (await confirmar('Recusar pedido?', b.dataset.recusar, 'Recusar')) salvar(store.deny(b.dataset.recusar), 'Pedido recusado');
+  }));
+  app.querySelectorAll('[data-remover]').forEach((b) => (b.onclick = async () => {
+    if (await confirmar('Remover acesso?', `${b.dataset.remover} não vai mais conseguir abrir o app.`, 'Remover')) salvar(store.revoke(b.dataset.remover), 'Acesso removido');
+  }));
+  $('#f-liberar').onsubmit = (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    e.target.reset();
+    salvar(store.approve(f.email, f.nome.trim()), 'Acesso liberado');
+  };
+}
+
 // ---------- roteamento e renderização ----------
 function rotaAtual() {
   const [, rota = 'faixas', param] = (location.hash || '#/faixas').split('/');
@@ -562,6 +637,18 @@ function rotaAtual() {
 function render() {
   if (store.mode === 'firebase' && !store.user) {
     if (!$('#form-login')) { app.innerHTML = telaLogin(); bindLogin(); }
+    return;
+  }
+  if (acesso.estado === 'verificando') {
+    app.innerHTML = '<div class="loading"><img src="assets/logo-wise-bjj.png" alt="Wise BJJ"></div>';
+    return;
+  }
+  if (acesso.estado === 'aguardando') {
+    if (!$('#w-check')) {
+      app.innerHTML = telaAguardando();
+      $('#w-check').onclick = () => verificarAcesso();
+      $('#w-sair').onclick = () => store.logout();
+    }
     return;
   }
   const { rota, param } = rotaAtual();
@@ -578,8 +665,9 @@ function render() {
     aluno: () => telaAluno(param),
     planos: telaPlanos,
     plano: () => telaPlano(param),
+    acessos: telaAcessos,
   };
-  const carregando = loaded.size < COLLECTIONS.length;
+  const carregando = colecoes().some((c) => !loaded.has(c));
   app.innerHTML = carregando ? '<div class="loading"><img src="assets/logo-wise-bjj.png" alt="Wise BJJ"></div>' : (telas[rota] || telaFaixas)();
   if (carregando) return;
 
@@ -591,7 +679,7 @@ function render() {
     const el = document.getElementById(focoId);
     if (el) { el.focus({ preventScroll: true }); try { if (sel != null) el.setSelectionRange(sel, sel); } catch {} }
   }
-  bind(rota, param);
+  if (rota === 'acessos') { $('#menu')?.addEventListener('click', menuConta); if (acesso.admin) bindAcessos(); } else bind(rota, param);
 }
 
 let ultimaRota = '';
@@ -603,29 +691,55 @@ window.addEventListener('hashchange', () => {
   ultimaRota = r;
 });
 window.addEventListener('store-error', (e) => {
-  if (e.detail?.code === 'permission-denied') toast('Seu e-mail não está liberado para acessar os dados. Fale com a administradora.');
+  if (e.detail?.code === 'permission-denied' && acesso.estado === 'liberado') verificarAcesso();
 });
+
+const colecoes = () => (acesso.admin ? [...COLLECTIONS, 'acessos', 'pedidos'] : COLLECTIONS);
 
 function startData() {
   unsubs.forEach((u) => u());
   loaded.clear();
-  unsubs = COLLECTIONS.map((col) => store.subscribe(col, (rows) => {
+  unsubs = colecoes().map((col) => store.subscribe(col, (rows) => {
     data[col] = rows;
     loaded.add(col);
     render();
   }));
 }
 
-store.init((user) => {
-  if (user) startData();
-  else {
-    unsubs.forEach((u) => u());
-    unsubs = [];
-    COLLECTIONS.forEach((c) => (data[c] = []));
-    loaded.clear();
-    app.innerHTML = '';
+function pararTudo() {
+  unsubs.forEach((u) => u());
+  unsubs = [];
+  unsubAcesso?.();
+  unsubAcesso = null;
+  Object.keys(data).forEach((c) => (data[c] = []));
+  loaded.clear();
+}
+
+// Verifica se o professor logado já foi liberado. Se não, envia o pedido e espera a aprovação.
+async function verificarAcesso() {
+  acesso.estado = 'verificando';
+  render();
+  const r = await store.checkAccess();
+  acesso.admin = r.admin;
+  if (r.liberado) {
+    unsubAcesso?.();
+    unsubAcesso = null;
+    acesso.estado = 'liberado';
+    startData();
+  } else {
+    acesso.estado = 'aguardando';
+    await store.requestAccess().catch((e) => console.error(e));
+    unsubAcesso?.();
+    unsubAcesso = store.watchOwnAccess((ok) => { if (ok && acesso.estado === 'aguardando') verificarAcesso(); });
   }
   render();
+}
+
+store.init((user) => {
+  pararTudo();
+  app.innerHTML = '';
+  if (user) verificarAcesso().catch((e) => { console.error(e); toast('Erro ao verificar acesso. Tente de novo.'); });
+  else { acesso.estado = 'verificando'; acesso.admin = false; render(); }
 }).catch((e) => {
   console.error(e);
   app.innerHTML = '<main class="content"><p class="empty">Não foi possível iniciar o app. Verifique a internet e a configuração do Firebase.</p></main>';

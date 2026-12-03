@@ -1,21 +1,42 @@
 rules_version = '2';
 
-// Só os professores listados abaixo conseguem ler e gravar os dados.
-// Troque os e-mails de exemplo pelos e-mails reais dos professores
-// e publique estas regras no Console do Firebase (Firestore → Regras).
+// QUEM PODE USAR O APP
+// - Administradora: o e-mail escrito abaixo. Ela aprova os pedidos de acesso dentro do app.
+// - Professores liberados: quem a administradora aprovar (ficam na coleção "acessos").
+//
+// Antes de publicar no Console do Firebase (Firestore → Regras),
+// troque seu-email@gmail.com pelo seu e-mail, todo em letras minúsculas
+// (o mesmo que você vai usar para entrar no app).
 service cloud.firestore {
   match /databases/{database}/documents {
-    function professor() {
-      return request.auth != null
-        && request.auth.token.email in [
-          'professor1@exemplo.com',
-          'professor2@exemplo.com'
-        ];
+    function logado() { return request.auth != null && request.auth.token.email != null; }
+    function meuEmail() { return request.auth.token.email.lower(); }
+
+    function admin() {
+      return logado() && meuEmail() in [
+        'seu-email@gmail.com'
+      ];
+    }
+    function liberado() {
+      return logado() && (admin() || exists(/databases/$(database)/documents/acessos/$(meuEmail())));
     }
 
-    match /{colecao}/{doc} {
-      allow read, write: if professor()
-        && colecao in ['requisitos', 'alunos', 'planos'];
+    // Dados do app: só quem está liberado.
+    match /requisitos/{id} { allow read, write: if liberado(); }
+    match /alunos/{id}     { allow read, write: if liberado(); }
+    match /planos/{id}     { allow read, write: if liberado(); }
+
+    // Lista de quem tem acesso: só a administradora altera.
+    // Cada pessoa pode ver o próprio registro (para o app saber que foi aprovada).
+    match /acessos/{email} {
+      allow read: if admin() || (logado() && email == meuEmail());
+      allow write: if admin();
+    }
+
+    // Pedidos de acesso: qualquer pessoa logada pede para si mesma; só a administradora vê e responde.
+    match /pedidos/{email} {
+      allow create, update: if logado() && email == meuEmail();
+      allow read, delete: if admin();
     }
   }
 }
