@@ -4,6 +4,6 @@
 //  - uploadPreset: o nome do upload preset do tipo "Unsigned"
 // Enquanto estiver vazio, dá para usar vídeo por link (YouTube/Drive).
 export const cloudinaryConfig = {
-  cloudName: '',
-  uploadPreset: '',
+  cloudName: 'ivgpkl5l',
+  uploadPreset: 'wise_bjj',
 };
