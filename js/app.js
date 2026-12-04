@@ -455,6 +455,7 @@ function telaPlano(id) {
       <p class="muted">Turma: ${nomeTurma(turmaDe(p))}</p>
     </section>
     ${secoes.length ? secoes.map(([k, nome]) => `<section class="card"><h3>${nome}</h3><p>${nl2br(p[k])}</p></section>`).join('') : '<p class="muted empty">Plano sem conteúdo. Toque em Editar.</p>'}
+    <section class="card" id="midias"></section>
     <p class="muted small center">Atualizado por ${esc(p.autor || '—')} em ${fmtQuando(p.atualizadoEm)}</p>
     <div class="row-actions">
       <button class="btn" id="editar-plano">Editar</button>
@@ -462,6 +463,193 @@ function telaPlano(id) {
       <button class="btn ghost danger-text" id="excluir-plano">Excluir</button>
     </div>
   </main>${tabbar('planos')}`;
+}
+
+// ---------- fotos e vídeos do plano ----------
+// Ficam na coleção "midias" ({planoId, tipo: 'foto'|'video', dados | url, legenda}).
+// Fotos: reduzidas no próprio celular e guardadas no Firestore (gratuito).
+// Vídeos: link do YouTube, Google Drive, Instagram… (enviar o arquivo exigiria o plano pago).
+const midia = { planoId: null, itens: null, erro: null, unsub: null };
+
+function assinarMidias(planoId) {
+  if (midia.planoId === planoId) return;
+  midia.unsub?.();
+  Object.assign(midia, { planoId, itens: null, erro: null });
+  midia.unsub = store.subscribeWhere('midias', 'planoId', planoId, (rows, err) => {
+    if (midia.planoId !== planoId) return;
+    midia.itens = rows || [];
+    midia.erro = err || null;
+    renderMidias();
+  });
+}
+function pararMidias() {
+  midia.unsub?.();
+  Object.assign(midia, { planoId: null, itens: null, erro: null, unsub: null });
+}
+
+function embedVideo(url) {
+  try {
+    const u = new URL(url);
+    const h = u.hostname.replace(/^(www|m)\./, '');
+    let id = null;
+    if (h === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+    else if (h.endsWith('youtube.com')) {
+      id = u.searchParams.get('v');
+      if (!id) { const m = u.pathname.match(/\/(shorts|embed|live)\/([\w-]+)/); if (m) id = m[2]; }
+    }
+    if (id && /^[\w-]{6,20}$/.test(id)) return `https://www.youtube-nocookie.com/embed/${id}`;
+    if (h === 'drive.google.com') { const m = u.pathname.match(/\/file\/d\/([\w-]+)/); if (m) return `https://drive.google.com/file/d/${m[1]}/preview`; }
+  } catch {}
+  return null;
+}
+const linkValido = (url) => { try { return ['http:', 'https:'].includes(new URL(url).protocol); } catch { return false; } };
+
+function midiasHtml() {
+  const botoes = `<div class="midia-botoes">
+    <label class="btn ghost small-btn">+ Foto<input type="file" accept="image/*" multiple id="input-foto" hidden></label>
+    <button class="btn ghost small-btn" id="add-video">+ Vídeo</button>
+  </div>`;
+  let corpo;
+  if (midia.erro) {
+    corpo = midia.erro.code === 'permission-denied'
+      ? '<p class="warn">Para usar fotos e vídeos, a administradora precisa publicar as regras novas no Firebase (passo a passo no GUIA).</p>'
+      : '<p class="muted">Não foi possível carregar as fotos e vídeos. Verifique a internet.</p>';
+  } else if (!midia.itens) {
+    corpo = '<p class="muted small">Carregando…</p>';
+  } else if (!midia.itens.length) {
+    corpo = '<p class="muted small">Nenhuma foto ou vídeo ainda. Adicione fotos das posições ou o link do vídeo.</p>';
+  } else {
+    const itens = [...midia.itens].sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
+    const fotos = itens.filter((m) => m.tipo === 'foto');
+    const videos = itens.filter((m) => m.tipo === 'video');
+    corpo = `
+      ${videos.map((v) => {
+        const emb = embedVideo(v.url);
+        return `<div class="video-card">
+          ${emb ? `<div class="video-frame"><iframe src="${esc(emb)}" title="${esc(v.legenda || 'Vídeo')}" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe></div>` : ''}
+          <div class="video-info">
+            <span>${esc(v.legenda || 'Vídeo')}</span>
+            <span class="video-acoes">
+              <a class="mini link-mini" href="${esc(v.url)}" target="_blank" rel="noopener" aria-label="Abrir vídeo">↗</a>
+              <button class="mini danger" data-del-midia="${v.id}" aria-label="Excluir vídeo">✕</button>
+            </span>
+          </div>
+        </div>`;
+      }).join('')}
+      ${fotos.length ? `<div class="fotos-grid">${fotos.map((f) => `<button class="foto-thumb" data-foto="${f.id}" aria-label="Abrir foto ${esc(f.legenda)}"><img src="${f.dados}" alt="${esc(f.legenda || 'Foto')}" loading="lazy"></button>`).join('')}</div>` : ''}`;
+  }
+  return `<div class="card-head"><h2>Fotos e vídeos</h2></div>${corpo}${midia.erro?.code === 'permission-denied' ? '' : botoes}`;
+}
+
+function renderMidias() {
+  const el = $('#midias');
+  if (!el) return;
+  el.innerHTML = midiasHtml();
+  bindMidias(el);
+}
+
+function carregarImagem(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('imagem')); };
+    img.src = url;
+  });
+}
+// Reduz a foto para caber no Firestore (cada documento aceita até 1 MB).
+async function comprimirFoto(file) {
+  const img = await carregarImagem(file);
+  let max = 1280;
+  let q = 0.75;
+  for (let i = 0; i < 10; i++) {
+    const escala = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * escala);
+    c.height = Math.round(img.naturalHeight * escala);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const dados = c.toDataURL('image/jpeg', q);
+    if (dados.length < 700000) return dados;
+    q -= 0.1;
+    if (q < 0.45) { max = Math.round(max * 0.8); q = 0.7; }
+  }
+  throw new Error('grande');
+}
+
+async function apagarMidiasDoPlano(planoId) {
+  try {
+    const itens = await store.listWhere('midias', 'planoId', planoId);
+    await Promise.all(itens.map((m) => store.remove('midias', m.id)));
+  } catch (e) { console.error(e); }
+}
+
+function formVideo(planoId) {
+  openModal(`
+    <h2>Adicionar vídeo</h2>
+    <form id="f-video" class="form">
+      <label>Link do vídeo<input name="url" type="url" required placeholder="https://youtu.be/…" autocapitalize="off"></label>
+      <label>Nome da posição (opcional)<input name="legenda" placeholder="Ex.: Armlock da guarda fechada"></label>
+      <p class="muted small">Cole o link do <b>YouTube</b> (pode ser vídeo "Não listado"), do <b>Google Drive</b> ou do Instagram. Vídeos do YouTube e do Drive tocam aqui dentro do plano.</p>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button class="btn" type="submit">Adicionar</button>
+      </div>
+    </form>`, (s) => {
+    $('#f-video', s).onsubmit = (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      const url = f.url.trim();
+      if (!linkValido(url)) { toast('Link inválido. Copie o link completo do vídeo.'); return; }
+      closeModal();
+      salvar(store.add('midias', { planoId, tipo: 'video', url, legenda: f.legenda.trim() }), 'Vídeo adicionado');
+    };
+  });
+}
+
+function verFoto(f) {
+  openModal(`
+    <img class="foto-grande" src="${f.dados}" alt="${esc(f.legenda || 'Foto')}">
+    ${f.legenda ? `<p>${esc(f.legenda)}</p>` : ''}
+    <p class="muted small">Enviada por ${esc(f.autor || '—')} · ${fmtQuando(f.criadoEm)}</p>
+    <div class="sheet-actions">
+      <button class="btn ghost danger-text" id="del-foto">Excluir</button>
+      <button class="btn ghost" id="legenda-foto">Legenda</button>
+      <button class="btn" data-close>Fechar</button>
+    </div>`, (s) => {
+    $('#del-foto', s).onclick = async () => {
+      closeModal();
+      if (await confirmar('Excluir foto?', f.legenda || 'Esta foto será apagada para todos os professores.')) salvar(store.remove('midias', f.id), 'Foto excluída');
+    };
+    $('#legenda-foto', s).onclick = () => formTexto('Legenda da foto', f.legenda || '', 'Ex.: Pegada para o armlock', (legenda) => salvar(store.update('midias', f.id, { legenda })));
+  });
+}
+
+function bindMidias(el) {
+  const planoId = midia.planoId;
+  $('#add-video', el)?.addEventListener('click', () => formVideo(planoId));
+  $('#input-foto', el)?.addEventListener('change', async (e) => {
+    const arquivos = [...e.target.files];
+    e.target.value = '';
+    for (const [i, arq] of arquivos.entries()) {
+      toast(arquivos.length > 1 ? `Enviando foto ${i + 1} de ${arquivos.length}…` : 'Enviando foto…');
+      try {
+        const dados = await comprimirFoto(arq);
+        await store.add('midias', { planoId, tipo: 'foto', dados, legenda: '' });
+      } catch (err) {
+        console.error(err);
+        toast(err?.code === 'permission-denied' ? 'Sem permissão para salvar fotos ainda.' : 'Não foi possível enviar esta foto.');
+        return;
+      }
+    }
+    toast(arquivos.length > 1 ? 'Fotos adicionadas' : 'Foto adicionada');
+  });
+  el.querySelectorAll('[data-foto]').forEach((b) => (b.onclick = () => {
+    const f = midia.itens?.find((m) => m.id === b.dataset.foto);
+    if (f) verFoto(f);
+  }));
+  el.querySelectorAll('[data-del-midia]').forEach((b) => (b.onclick = async () => {
+    if (await confirmar('Excluir vídeo?', 'O link será removido deste plano.')) salvar(store.remove('midias', b.dataset.delMidia), 'Vídeo removido');
+  }));
 }
 
 function telaLogin() {
@@ -541,9 +729,9 @@ function formPlano(plano, copia, dataPadrao, turmaPadrao) {
         await salvar(store.update('planos', plano.id, f), 'Plano salvo');
       } else {
         try {
-          await store.add('planos', f);
-          toast('Plano criado');
-          location.hash = `#/mes/${f.turmaId}/${f.data.slice(0, 7)}`;
+          const id = await store.add('planos', f);
+          toast('Plano criado. Adicione fotos e vídeos abaixo.');
+          location.hash = `#/plano/${id}`;
         } catch (err) { salvar(Promise.reject(err)); }
       }
     };
@@ -682,8 +870,10 @@ function bind(rota, param) {
     $('#excluir-mes')?.addEventListener('click', async () => {
       const qtd = aulas(t).filter((p) => p.data?.startsWith(ym)).length;
       if (await confirmar(`Excluir ${nomeMes(ym)} do ${nomeTurma(t)}?`, qtd ? `O tema, os resumos das semanas e os ${qtd} plano(s) de aula deste mês serão apagados.` : 'O tema e os resumos das semanas serão apagados.')) {
-        const ids = [docDoMes(t, ym)?.id, ...aulas(t).filter((p) => p.data?.startsWith(ym)).map((p) => p.id)].filter(Boolean);
+        const planosDoMes = aulas(t).filter((p) => p.data?.startsWith(ym)).map((p) => p.id);
+        const ids = [docDoMes(t, ym)?.id, ...planosDoMes].filter(Boolean);
         await salvar(Promise.all(ids.map((id) => store.remove('planos', id))), 'Mês excluído');
+        planosDoMes.forEach(apagarMidiasDoPlano);
         location.hash = `#/planos/${t}`;
       }
     });
@@ -697,6 +887,7 @@ function bind(rota, param) {
     $('#excluir-plano').onclick = async () => {
       if (await confirmar('Excluir plano de aula?', p.titulo)) {
         await salvar(store.remove('planos', p.id), 'Plano excluído');
+        apagarMidiasDoPlano(p.id);
         location.hash = `#/mes/${turmaDe(p)}/${p.data.slice(0, 7)}`;
       }
     };
@@ -855,6 +1046,9 @@ function render() {
     mes: () => telaMes(param, param2),
     acessos: telaAcessos,
   };
+  if (rota !== 'plano') pararMidias();
+  // Mantém a área de fotos/vídeos (e um vídeo tocando) quando a tela é redesenhada.
+  const midiasVivo = rota === 'plano' && midia.planoId === param ? $('#midias') : null;
   const carregando = colecoes().some((c) => !loaded.has(c));
   app.innerHTML = carregando ? '<div class="loading"><img src="assets/logo-wise-bjj.png" alt="Wise BJJ"></div>' : (telas[rota] || telaFaixas)();
   if (carregando) return;
@@ -868,6 +1062,10 @@ function render() {
     if (el) { el.focus({ preventScroll: true }); try { if (sel != null) el.setSelectionRange(sel, sel); } catch {} }
   }
   if (rota === 'acessos') { $('#menu')?.addEventListener('click', menuConta); if (acesso.admin) bindAcessos(); } else bind(rota, param);
+  if (rota === 'plano' && $('#midias')) {
+    if (midiasVivo) $('#midias').replaceWith(midiasVivo);
+    else { assinarMidias(param); renderMidias(); }
+  }
 }
 
 let ultimaRota = '';
@@ -895,6 +1093,7 @@ function startData() {
 }
 
 function pararTudo() {
+  pararMidias();
   unsubs.forEach((u) => u());
   unsubs = [];
   unsubAcesso?.();

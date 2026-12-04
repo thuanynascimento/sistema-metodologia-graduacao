@@ -111,6 +111,35 @@ O GitHub Pages gratuito só publica repositórios públicos. Isso é seguro: o c
 
 ---
 
+## Parte 6. Fotos e vídeos nos planos de aula
+
+### Ativar (uma vez só)
+
+O app guarda as fotos e os vídeos numa parte nova do banco de dados, e ela precisa de uma regra a mais:
+
+1. Abra **console.firebase.google.com/project/wise-bjj/firestore/rules** (no celular, use **••• → Solicitar site para computador**).
+2. Logo abaixo da linha que começa com `match /planos/{id}`, acrescente esta linha:
+   `    match /midias/{id}     { allow read, write: if liberado(); }`
+3. Toque em **Publicar**.
+
+### Como usar
+
+- Abra um plano de aula → **Fotos e vídeos** → **+ Foto**: escolha fotos da galeria ou tire na hora. O app diminui o tamanho delas sozinho.
+- **+ Vídeo**: cole o link do vídeo da posição.
+
+### Como colocar um vídeo no YouTube sem ficar público
+
+1. No app do **YouTube**, toque em **+** → **Vídeo** → escolha o vídeo.
+2. Em **Visibilidade**, escolha **Não listado**: só quem tem o link consegue ver.
+3. Publique, depois toque em **Compartilhar** → **Copiar link**.
+4. No Wise BJJ, abra o plano → **+ Vídeo** → cole o link.
+
+Também funciona com o **Google Drive** (no Drive: **Compartilhar** → *Qualquer pessoa com o link* → copiar o link).
+
+> Enviar o arquivo de vídeo direto para o app exigiria o plano pago do Firebase. Por isso usamos o link: continua 100% gratuito.
+
+---
+
 ## Dúvidas comuns
 
 - **Esqueci a senha**: na tela de entrada, digite o e-mail e toque em **Esqueci a senha**. Chega um link no e-mail (olhe também o spam).

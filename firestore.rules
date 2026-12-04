@@ -25,6 +25,7 @@ service cloud.firestore {
     match /requisitos/{id} { allow read, write: if liberado(); }
     match /alunos/{id}     { allow read, write: if liberado(); }
     match /planos/{id}     { allow read, write: if liberado(); }
+    match /midias/{id}     { allow read, write: if liberado(); }
 
     // Lista de quem tem acesso: só a administradora altera.
     // Cada pessoa pode ver o próprio registro (para o app saber que foi aprovada).

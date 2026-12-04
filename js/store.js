@@ -25,6 +25,9 @@ export const store = {
     }
   },
   subscribe: (col, cb) => impl.subscribe(col, cb),
+  // Assina só os documentos em que campo == valor (ex.: fotos de um plano).
+  subscribeWhere: (col, campo, valor, cb) => impl.subscribeWhere(col, campo, valor, cb),
+  listWhere: (col, campo, valor) => impl.listWhere(col, campo, valor),
   add: (col, data) => impl.add(col, { ...data, criadoEm: Date.now(), atualizadoEm: Date.now(), autor: store.user?.nome || '' }),
   update: (col, id, patch) => impl.update(col, id, { ...patch, atualizadoEm: Date.now(), autor: store.user?.nome || '' }),
   remove: (col, id) => impl.remove(col, id),
@@ -110,6 +113,21 @@ async function firebaseImpl(onAuth) {
       await fs.setDoc(fs.doc(db, 'acessos', email), { email, nome: nome || email, liberadoEm: Date.now(), liberadoPor: store.user.nome });
       await fs.deleteDoc(fs.doc(db, 'pedidos', email)).catch(() => {});
     },
+    subscribeWhere(col, campo, valor, cb) {
+      return fs.onSnapshot(
+        fs.query(fs.collection(db, col), fs.where(campo, '==', valor)),
+        (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+        (err) => {
+          // Sem aviso global: a tela que pediu os dados mostra o erro.
+          console.error(err);
+          cb(null, err);
+        },
+      );
+    },
+    async listWhere(col, campo, valor) {
+      const snap = await fs.getDocs(fs.query(fs.collection(db, col), fs.where(campo, '==', valor)));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    },
     deny: (email) => fs.deleteDoc(fs.doc(db, 'pedidos', email)),
     revoke: (email) => fs.deleteDoc(fs.doc(db, 'acessos', email)),
     add: (col, data) => fs.addDoc(fs.collection(db, col), data).then((r) => r.id),
@@ -179,5 +197,9 @@ function localImpl() {
     async checkAccess() { return { admin: false, liberado: true }; },
     watchOwnAccess() { return () => {}; },
     async requestAccess() {}, async approve() {}, async deny() {}, async revoke() {},
+    subscribeWhere(col, campo, valor, cb) {
+      return this.subscribe(col, (rows) => cb(rows.filter((r) => r[campo] === valor)));
+    },
+    async listWhere(col, campo, valor) { return read(col).filter((r) => r[campo] === valor); },
   };
 }
