@@ -11,7 +11,8 @@ App de celular **interno e gratuito** para os professores de uma academia de jiu
 ## Onde está
 
 - Repositório: `thuanynascimento/sistema-metodologia-graduacao` (**público**: requisito do GitHub Pages gratuito).
-- Branch publicado: `main` (GitHub Pages, pasta raiz). As sessões do Claude trabalham num branch `claude/...` e, com o ok da dona, juntam no `main`.
+- Branch publicado: `main` (GitHub Pages, pasta raiz). As sessões do Claude trabalham num branch `claude/...`.
+- **Regra da dona: SEMPRE pedir o ok dela antes de publicar no `main`** (cada mudança, toda vez). Um ok anterior não vale para a próxima mudança.
 - **App no ar:** https://thuanynascimento.github.io/sistema-metodologia-graduacao/
 - Firebase: projeto **`wise-bjj`**, na conta Google do Erick. Plano Spark (gratuito).
   - Authentication: e-mail/senha ativado; domínio `thuanynascimento.github.io` autorizado.
