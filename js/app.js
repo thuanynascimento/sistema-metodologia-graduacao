@@ -9,7 +9,8 @@ const data = { requisitos: [], alunos: [], planos: [], acessos: [], pedidos: [] 
 const acesso = { estado: 'verificando', admin: false }; // verificando | liberado | aguardando
 let unsubAcesso = null;
 const loaded = new Set();
-const ui = { busca: '' };
+const ui = { busca: '', turma: localStorage.getItem('wisebjj:turma') || 'kids1' };
+let param2 = null; // segundo trecho da rota (ex.: #/mes/kids1/2026-12)
 let unsubs = [];
 
 // ---------- utilidades ----------
@@ -97,9 +98,9 @@ const tabbar = (ativo) => `
     ${[
       ['faixas', 'Faixas', '<path d="M3 10h18v4H3z"/><path d="M15 14l-2 6M17 14l3 5"/>'],
       ['alunos', 'Alunos', '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'],
-      ['planos', 'Planos de aula', '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>'],
+      [`planos/${ui.turma}`, 'Planos de aula', '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>'],
     ].map(([id, nome, svg]) => `
-      <a href="#/${id}" class="${ativo === id ? 'active' : ''}">
+      <a href="#/${id}" class="${ativo === id.split('/')[0] ? 'active' : ''}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>
         <span>${nome}</span>
       </a>`).join('')}
@@ -266,9 +267,29 @@ const SECOES_PLANO = [
 
 // Planos de aula organizados por mês → semanas.
 // O "mês" é um documento na coleção planos com tipo 'mes' (tema do mês e resumo de cada semana).
-const aulas = () => data.planos.filter((p) => p.tipo !== 'mes');
-const docsMes = () => data.planos.filter((p) => p.tipo === 'mes');
-const docDoMes = (ym) => docsMes().find((m) => m.mes === ym);
+// Cada turma (Kids 1, Kids 2, Adulto) tem seus próprios meses e planos.
+const TURMAS = [
+  { id: 'kids1', nome: 'Kids 1' },
+  { id: 'kids2', nome: 'Kids 2' },
+  { id: 'adulto', nome: 'Adulto' },
+];
+const turmaValida = (t) => (TURMAS.some((x) => x.id === t) ? t : null);
+const nomeTurma = (t) => TURMAS.find((x) => x.id === t)?.nome || '';
+// Planos antigos guardavam a turma como texto livre: deduz a turma a partir dele.
+function turmaDe(p) {
+  if (turmaValida(p.turmaId)) return p.turmaId;
+  const t = (p.turma || '').toLowerCase();
+  if (/(kids|infantil)\s*2/.test(t)) return 'kids2';
+  if (/kids|infantil|crian/.test(t)) return 'kids1';
+  return 'adulto';
+}
+function escolherTurma(t) {
+  ui.turma = t;
+  localStorage.setItem('wisebjj:turma', t);
+}
+const aulas = (t) => data.planos.filter((p) => p.tipo !== 'mes' && (!t || turmaDe(p) === t));
+const docsMes = (t) => data.planos.filter((p) => p.tipo === 'mes' && turmaDe(p) === t);
+const docDoMes = (t, ym) => docsMes(t).find((m) => m.mes === ym);
 const mesAtual = () => hojeISO().slice(0, 7);
 function nomeMes(ym) {
   const [y, m] = ym.split('-').map(Number);
@@ -293,21 +314,28 @@ const diaISO = (ym, d) => `${ym}-${String(d).padStart(2, '0')}`;
 const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 const diaSemana = (iso) => { const [y, m, d] = iso.split('-').map(Number); return DIAS[new Date(y, m - 1, d).getDay()]; };
 
-function mesesExistentes() {
-  const set = new Set(docsMes().map((m) => m.mes));
-  aulas().forEach((p) => p.data && set.add(p.data.slice(0, 7)));
+function mesesExistentes(t) {
+  const set = new Set(docsMes(t).map((m) => m.mes));
+  aulas(t).forEach((p) => p.data && set.add(p.data.slice(0, 7)));
   return [...set].sort().reverse();
 }
 
-function telaPlanos() {
-  const meses = mesesExistentes();
+const abasTurma = (ativa) => `<nav class="segmented" aria-label="Turmas">
+  ${TURMAS.map((t) => `<a href="#/planos/${t.id}" class="${t.id === ativa ? 'active' : ''}">${t.nome}</a>`).join('')}
+</nav>`;
+
+function telaPlanos(turmaParam) {
+  const t = turmaValida(turmaParam) || ui.turma;
+  escolherTurma(t);
+  const meses = mesesExistentes(t);
   const atual = mesAtual();
   return `${header('Planos de aula')}
   <main class="content">
+    ${abasTurma(t)}
     ${meses.length ? `<div class="list">${meses.map((ym) => {
-      const doc = docDoMes(ym);
-      const qtd = aulas().filter((p) => p.data?.startsWith(ym)).length;
-      return `<a class="row" href="#/mes/${ym}">
+      const doc = docDoMes(t, ym);
+      const qtd = aulas(t).filter((p) => p.data?.startsWith(ym)).length;
+      return `<a class="row" href="#/mes/${t}/${ym}">
         <div class="row-main">
           ${ym === atual ? '<span class="date-chip today">Mês atual</span>' : ''}
           <strong>${nomeMes(ym)}</strong>
@@ -317,19 +345,20 @@ function telaPlanos() {
         <span class="chev">›</span>
       </a>`;
     }).join('')}</div>`
-      : '<p class="muted empty">Nenhum mês criado ainda. Toque em + para criar o primeiro mês e organizar as aulas por semana.</p>'}
+      : `<p class="muted empty">Nenhum mês criado no ${nomeTurma(t)} ainda. Toque em + para criar o primeiro mês e organizar as aulas por semana.</p>`}
   </main>
   <button class="fab" id="add-mes" aria-label="Novo mês">+</button>
   ${tabbar('planos')}`;
 }
 
-function telaMes(ym) {
-  if (!/^\d{4}-\d{2}$/.test(ym || '')) return telaPlanos();
-  const doc = docDoMes(ym);
+function telaMes(t, ym) {
+  if (!turmaValida(t) || !/^\d{4}-\d{2}$/.test(ym || '')) return telaPlanos();
+  escolherTurma(t);
+  const doc = docDoMes(t, ym);
   const hoje = hojeISO();
-  const doMes = aulas().filter((p) => p.data?.startsWith(ym)).sort((a, b) => a.data.localeCompare(b.data) || (a.criadoEm || 0) - (b.criadoEm || 0));
+  const doMes = aulas(t).filter((p) => p.data?.startsWith(ym)).sort((a, b) => a.data.localeCompare(b.data) || (a.criadoEm || 0) - (b.criadoEm || 0));
   const [, mm] = ym.split('-');
-  return `${header(nomeMes(ym), '#/planos')}
+  return `${header(`${nomeTurma(t)} · ${nomeMes(ym)}`, `#/planos/${t}`)}
   <main class="content">
     <section class="card">
       <div class="card-head"><h2>Tema do mês</h2><button class="mini" id="editar-tema" aria-label="Editar tema">✎</button></div>
@@ -351,7 +380,7 @@ function telaMes(ym) {
         ${daSemana.length ? `<div class="list flush aulas">${daSemana.map((p) => `
           <a class="row" href="#/plano/${p.id}">
             <span class="date-chip ${p.data === hoje ? 'today' : ''}">${p.data === hoje ? 'Hoje' : `${diaSemana(p.data)} ${p.data.slice(8)}`}</span>
-            <div class="row-main"><strong>${esc(p.titulo)}</strong>${p.turma ? `<span class="muted small">${esc(p.turma)}</span>` : ''}</div>
+            <div class="row-main"><strong>${esc(p.titulo)}</strong></div>
             <span class="chev">›</span>
           </a>`).join('')}</div>` : ''}
         <button class="btn ghost full" data-add-aula="${atual ? hoje : ini}">+ Plano de aula</button>
@@ -361,9 +390,9 @@ function telaMes(ym) {
   </main>${tabbar('planos')}`;
 }
 
-function formMes() {
+function formMes(t) {
   openModal(`
-    <h2>Novo mês</h2>
+    <h2>Novo mês · ${nomeTurma(t)}</h2>
     <form id="f-mes" class="form">
       <label>Mês<input type="month" name="mes" required value="${mesAtual()}"></label>
       <label>Tema do mês (opcional)<textarea name="tema" rows="2" placeholder="Ex.: Guarda fechada e raspagens"></textarea></label>
@@ -377,22 +406,22 @@ function formMes() {
       const f = Object.fromEntries(new FormData(e.target));
       closeModal();
       const ym = f.mes;
-      const doc = docDoMes(ym);
+      const doc = docDoMes(t, ym);
       if (doc) {
         if (f.tema.trim()) await salvar(store.update('planos', doc.id, { tema: f.tema.trim() }));
       } else {
-        await salvar(store.add('planos', { tipo: 'mes', mes: ym, tema: f.tema.trim(), semanas: {} }), `${nomeMes(ym)} criado`);
+        await salvar(store.add('planos', { tipo: 'mes', turmaId: t, mes: ym, tema: f.tema.trim(), semanas: {} }), `${nomeMes(ym)} criado`);
       }
-      location.hash = `#/mes/${ym}`;
+      location.hash = `#/mes/${t}/${ym}`;
     };
   });
 }
 
 // Garante que o mês tem seu documento (para guardar tema e resumos) e devolve o id.
-async function garantirDocMes(ym) {
-  const doc = docDoMes(ym);
+async function garantirDocMes(t, ym) {
+  const doc = docDoMes(t, ym);
   if (doc) return doc.id;
-  return store.add('planos', { tipo: 'mes', mes: ym, tema: '', semanas: {} });
+  return store.add('planos', { tipo: 'mes', turmaId: t, mes: ym, tema: '', semanas: {} });
 }
 
 function formTexto(titulo, valor, placeholder, onSave) {
@@ -418,12 +447,12 @@ function telaPlano(id) {
   const p = aulas().find((x) => x.id === id);
   if (!p) return `${header('Plano de aula', '#/planos')}<main class="content"><p class="muted empty">Plano não encontrado.</p></main>${tabbar('planos')}`;
   const secoes = SECOES_PLANO.filter(([k]) => p[k]?.trim());
-  return `${header('Plano de aula', p.data ? `#/mes/${p.data.slice(0, 7)}` : '#/planos')}
+  return `${header('Plano de aula', p.data ? `#/mes/${turmaDe(p)}/${p.data.slice(0, 7)}` : '#/planos')}
   <main class="content">
     <section class="card">
       <span class="date-chip">${diaSemana(p.data)} · ${fmtData(p.data)}</span>
       <h2 class="plano-titulo">${esc(p.titulo)}</h2>
-      ${p.turma ? `<p class="muted">Turma: ${esc(p.turma)}</p>` : ''}
+      <p class="muted">Turma: ${nomeTurma(turmaDe(p))}</p>
     </section>
     ${secoes.length ? secoes.map(([k, nome]) => `<section class="card"><h3>${nome}</h3><p>${nl2br(p[k])}</p></section>`).join('') : '<p class="muted empty">Plano sem conteúdo. Toque em Editar.</p>'}
     <p class="muted small center">Atualizado por ${esc(p.autor || '—')} em ${fmtQuando(p.atualizadoEm)}</p>
@@ -486,15 +515,16 @@ function formAluno(aluno, faixaPadrao) {
   });
 }
 
-function formPlano(plano, copia, dataPadrao) {
+function formPlano(plano, copia, dataPadrao, turmaPadrao) {
   const p = plano || { data: dataPadrao || hojeISO() };
+  const turmaAtual = plano ? turmaDe(plano) : turmaPadrao || ui.turma;
   openModal(`
     <h2>${plano && !copia ? 'Editar plano de aula' : 'Novo plano de aula'}</h2>
     <form id="f-plano" class="form">
       <label>Título<input name="titulo" required value="${esc(p.titulo)}" placeholder="Ex.: Passagem de guarda – toreando"></label>
       <div class="two">
         <label>Data<input type="date" name="data" required value="${esc(copia ? hojeISO() : p.data)}"></label>
-        <label>Turma<input name="turma" value="${esc(p.turma)}" placeholder="Ex.: Kids, Adulto"></label>
+        <label>Turma<select name="turmaId">${TURMAS.map((t) => `<option value="${t.id}" ${t.id === turmaAtual ? 'selected' : ''}>${t.nome}</option>`).join('')}</select></label>
       </div>
       ${SECOES_PLANO.map(([k, nome]) => `<label>${nome}<textarea name="${k}" rows="3">${esc(p[k])}</textarea></label>`).join('')}
       <div class="sheet-actions">
@@ -505,6 +535,7 @@ function formPlano(plano, copia, dataPadrao) {
     $('#f-plano', s).onsubmit = async (e) => {
       e.preventDefault();
       const f = Object.fromEntries(new FormData(e.target));
+      f.turma = nomeTurma(f.turmaId);
       closeModal();
       if (plano && !copia) {
         await salvar(store.update('planos', plano.id, f), 'Plano salvo');
@@ -512,7 +543,7 @@ function formPlano(plano, copia, dataPadrao) {
         try {
           await store.add('planos', f);
           toast('Plano criado');
-          location.hash = `#/mes/${f.data.slice(0, 7)}`;
+          location.hash = `#/mes/${f.turmaId}/${f.data.slice(0, 7)}`;
         } catch (err) { salvar(Promise.reject(err)); }
       }
     };
@@ -632,26 +663,28 @@ function bind(rota, param) {
     };
   }
 
-  if (rota === 'planos') $('#add-mes').onclick = () => formMes();
+  if (rota === 'planos') $('#add-mes').onclick = () => formMes(ui.turma);
 
   if (rota === 'mes') {
-    const ym = param;
-    $('#editar-tema').onclick = () => formTexto('Tema do mês', docDoMes(ym)?.tema || '', 'Ex.: Guarda fechada e raspagens', async (tema) => {
-      try { const id = await garantirDocMes(ym); await salvar(store.update('planos', id, { tema }), 'Tema salvo'); } catch (e) { salvar(Promise.reject(e)); }
+    const t = param;
+    const ym = param2;
+    if (!turmaValida(t)) return;
+    $('#editar-tema').onclick = () => formTexto('Tema do mês', docDoMes(t, ym)?.tema || '', 'Ex.: Guarda fechada e raspagens', async (tema) => {
+      try { const id = await garantirDocMes(t, ym); await salvar(store.update('planos', id, { tema }), 'Tema salvo'); } catch (e) { salvar(Promise.reject(e)); }
     });
     app.querySelectorAll('[data-resumo]').forEach((b) => (b.onclick = () => {
       const n = b.dataset.resumo;
-      formTexto(`Semana ${n}: o que foi feito`, docDoMes(ym)?.semanas?.[n] || '', 'Ex.: Revisamos passagem de guarda; rola específico de guarda fechada; kids treinaram quedas.', async (texto) => {
-        try { const id = await garantirDocMes(ym); await salvar(store.update('planos', id, { [`semanas.${n}`]: texto }), 'Semana salva'); } catch (e) { salvar(Promise.reject(e)); }
+      formTexto(`Semana ${n}: o que foi feito`, docDoMes(t, ym)?.semanas?.[n] || '', 'Ex.: Revisamos passagem de guarda; rola específico de guarda fechada; kids treinaram quedas.', async (texto) => {
+        try { const id = await garantirDocMes(t, ym); await salvar(store.update('planos', id, { [`semanas.${n}`]: texto }), 'Semana salva'); } catch (e) { salvar(Promise.reject(e)); }
       });
     }));
-    app.querySelectorAll('[data-add-aula]').forEach((b) => (b.onclick = () => formPlano(null, false, b.dataset.addAula)));
+    app.querySelectorAll('[data-add-aula]').forEach((b) => (b.onclick = () => formPlano(null, false, b.dataset.addAula, t)));
     $('#excluir-mes')?.addEventListener('click', async () => {
-      const qtd = aulas().filter((p) => p.data?.startsWith(ym)).length;
-      if (await confirmar(`Excluir ${nomeMes(ym)}?`, qtd ? `O tema, os resumos das semanas e os ${qtd} plano(s) de aula deste mês serão apagados.` : 'O tema e os resumos das semanas serão apagados.')) {
-        const ids = [docDoMes(ym)?.id, ...aulas().filter((p) => p.data?.startsWith(ym)).map((p) => p.id)].filter(Boolean);
+      const qtd = aulas(t).filter((p) => p.data?.startsWith(ym)).length;
+      if (await confirmar(`Excluir ${nomeMes(ym)} do ${nomeTurma(t)}?`, qtd ? `O tema, os resumos das semanas e os ${qtd} plano(s) de aula deste mês serão apagados.` : 'O tema e os resumos das semanas serão apagados.')) {
+        const ids = [docDoMes(t, ym)?.id, ...aulas(t).filter((p) => p.data?.startsWith(ym)).map((p) => p.id)].filter(Boolean);
         await salvar(Promise.all(ids.map((id) => store.remove('planos', id))), 'Mês excluído');
-        location.hash = '#/planos';
+        location.hash = `#/planos/${t}`;
       }
     });
   }
@@ -664,7 +697,7 @@ function bind(rota, param) {
     $('#excluir-plano').onclick = async () => {
       if (await confirmar('Excluir plano de aula?', p.titulo)) {
         await salvar(store.remove('planos', p.id), 'Plano excluído');
-        location.hash = `#/mes/${p.data.slice(0, 7)}`;
+        location.hash = `#/mes/${turmaDe(p)}/${p.data.slice(0, 7)}`;
       }
     };
   }
@@ -781,8 +814,8 @@ function bindAcessos() {
 
 // ---------- roteamento e renderização ----------
 function rotaAtual() {
-  const [, rota = 'faixas', param] = (location.hash || '#/faixas').split('/');
-  return { rota, param: param && decodeURIComponent(param) };
+  const [, rota = 'faixas', param, p2] = (location.hash || '#/faixas').split('/');
+  return { rota, param: param && decodeURIComponent(param), param2: p2 && decodeURIComponent(p2) };
 }
 
 function render() {
@@ -802,7 +835,10 @@ function render() {
     }
     return;
   }
-  const { rota, param } = rotaAtual();
+  const { rota, param, param2: p2 } = rotaAtual();
+  param2 = p2 || null;
+  // Endereço antigo #/mes/AAAA-MM (sem turma): abre na turma escolhida por último.
+  if (rota === 'mes' && /^\d{4}-\d{2}$/.test(param || '')) { location.replace(`#/mes/${ui.turma}/${param}`); return; }
   // Preserva o que estiver sendo digitado quando chegam dados novos do outro professor.
   const keep = {};
   app.querySelectorAll('[data-keep]').forEach((el) => (keep[el.id] = el.value));
@@ -814,9 +850,9 @@ function render() {
     faixa: () => telaFaixa(param),
     alunos: telaAlunos,
     aluno: () => telaAluno(param),
-    planos: telaPlanos,
+    planos: () => telaPlanos(param),
     plano: () => telaPlano(param),
-    mes: () => telaMes(param),
+    mes: () => telaMes(param, param2),
     acessos: telaAcessos,
   };
   const carregando = colecoes().some((c) => !loaded.has(c));
