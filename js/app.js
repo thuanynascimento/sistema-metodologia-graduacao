@@ -1,5 +1,6 @@
 import { store, COLLECTIONS } from './store.js';
 import { BELTS, beltById, beltIndex, nextBelt, beltHtml } from './belts.js';
+import { cloudinaryConfig } from './cloudinary-config.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
@@ -454,7 +455,7 @@ function telaPlano(id) {
       <h2 class="plano-titulo">${esc(p.titulo)}</h2>
       <p class="muted">Turma: ${nomeTurma(turmaDe(p))}</p>
     </section>
-    ${secoes.length ? secoes.map(([k, nome]) => `<section class="card"><h3>${nome}</h3><p>${nl2br(p[k])}</p></section>`).join('') : '<p class="muted empty">Plano sem conteúdo. Toque em Editar.</p>'}
+    ${secoes.length ? secoes.map(([k, nome]) => `<section class="card"><h3>${nome}</h3><p>${nl2br(p[k])}</p></section>`).join('') : ''}
     <section class="card" id="midias"></section>
     <p class="muted small center">Atualizado por ${esc(p.autor || '—')} em ${fmtQuando(p.atualizadoEm)}</p>
     <div class="row-actions">
@@ -465,11 +466,14 @@ function telaPlano(id) {
   </main>${tabbar('planos')}`;
 }
 
-// ---------- fotos e vídeos do plano ----------
-// Ficam na coleção "midias" ({planoId, tipo: 'foto'|'video', dados | url, legenda}).
-// Fotos: reduzidas no próprio celular e guardadas no Firestore (gratuito).
-// Vídeos: link do YouTube, Google Drive, Instagram… (enviar o arquivo exigiria o plano pago).
+// ---------- posições (com vídeo) e fotos do plano ----------
+// Coleção "midias":
+//  - posição: {planoId, tipo:'posicao', nome, detalhes, video?: {url, original?, poster?, link?}}
+//  - foto:    {planoId, tipo:'foto', dados (JPEG reduzido), legenda}
+// Vídeos enviados do celular vão para o Cloudinary (gratuito); também aceita link do YouTube/Drive.
 const midia = { planoId: null, itens: null, erro: null, unsub: null };
+const videoConfigurado = () => !!(cloudinaryConfig.cloudName && cloudinaryConfig.uploadPreset);
+const LIMITE_VIDEO = 100 * 1024 * 1024; // limite do plano gratuito do Cloudinary
 
 function assinarMidias(planoId) {
   if (midia.planoId === planoId) return;
@@ -497,7 +501,7 @@ function embedVideo(url) {
       id = u.searchParams.get('v');
       if (!id) { const m = u.pathname.match(/\/(shorts|embed|live)\/([\w-]+)/); if (m) id = m[2]; }
     }
-    if (id && /^[\w-]{6,20}$/.test(id)) return `https://www.youtube-nocookie.com/embed/${id}`;
+    if (id && /^[\w-]{6,20}$/.test(id)) return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1`;
     if (h === 'drive.google.com') { const m = u.pathname.match(/\/file\/d\/([\w-]+)/); if (m) return `https://drive.google.com/file/d/${m[1]}/preview`; }
   } catch {}
   return null;
@@ -505,40 +509,32 @@ function embedVideo(url) {
 const linkValido = (url) => { try { return ['http:', 'https:'].includes(new URL(url).protocol); } catch { return false; } };
 
 function midiasHtml() {
-  const botoes = `<div class="midia-botoes">
-    <label class="btn ghost small-btn">+ Foto<input type="file" accept="image/*" multiple id="input-foto" hidden></label>
-    <button class="btn ghost small-btn" id="add-video">+ Vídeo</button>
-  </div>`;
-  let corpo;
   if (midia.erro) {
-    corpo = midia.erro.code === 'permission-denied'
-      ? '<p class="warn">Para usar fotos e vídeos, a administradora precisa publicar as regras novas no Firebase (passo a passo no GUIA).</p>'
-      : '<p class="muted">Não foi possível carregar as fotos e vídeos. Verifique a internet.</p>';
-  } else if (!midia.itens) {
-    corpo = '<p class="muted small">Carregando…</p>';
-  } else if (!midia.itens.length) {
-    corpo = '<p class="muted small">Nenhuma foto ou vídeo ainda. Adicione fotos das posições ou o link do vídeo.</p>';
-  } else {
-    const itens = [...midia.itens].sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
-    const fotos = itens.filter((m) => m.tipo === 'foto');
-    const videos = itens.filter((m) => m.tipo === 'video');
-    corpo = `
-      ${videos.map((v) => {
-        const emb = embedVideo(v.url);
-        return `<div class="video-card">
-          ${emb ? `<div class="video-frame"><iframe src="${esc(emb)}" title="${esc(v.legenda || 'Vídeo')}" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe></div>` : ''}
-          <div class="video-info">
-            <span>${esc(v.legenda || 'Vídeo')}</span>
-            <span class="video-acoes">
-              <a class="mini link-mini" href="${esc(v.url)}" target="_blank" rel="noopener" aria-label="Abrir vídeo">↗</a>
-              <button class="mini danger" data-del-midia="${v.id}" aria-label="Excluir vídeo">✕</button>
-            </span>
-          </div>
-        </div>`;
-      }).join('')}
-      ${fotos.length ? `<div class="fotos-grid">${fotos.map((f) => `<button class="foto-thumb" data-foto="${f.id}" aria-label="Abrir foto ${esc(f.legenda)}"><img src="${f.dados}" alt="${esc(f.legenda || 'Foto')}" loading="lazy"></button>`).join('')}</div>` : ''}`;
+    return `<div class="card-head"><h2>Posições e vídeos</h2></div>${midia.erro.code === 'permission-denied'
+      ? '<p class="warn">Para usar posições, vídeos e fotos, a administradora precisa publicar as regras novas no Firebase (passo a passo no GUIA).</p>'
+      : '<p class="muted">Não foi possível carregar. Verifique a internet.</p>'}`;
   }
-  return `<div class="card-head"><h2>Fotos e vídeos</h2></div>${corpo}${midia.erro?.code === 'permission-denied' ? '' : botoes}`;
+  if (!midia.itens) return '<div class="card-head"><h2>Posições e vídeos</h2></div><p class="muted small">Carregando…</p>';
+  const itens = [...midia.itens].sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
+  const posicoes = itens.filter((m) => m.tipo === 'posicao');
+  const fotos = itens.filter((m) => m.tipo === 'foto');
+  return `<div class="card-head"><h2>Posições e vídeos</h2></div>
+    ${posicoes.length ? posicoes.map((m) => `<div class="posicao">
+      <div class="pos-head">
+        <strong>${esc(m.nome)}</strong>
+        <span class="video-acoes">
+          <button class="mini" data-edit-pos="${m.id}" aria-label="Editar posição">✎</button>
+          <button class="mini danger" data-del-pos="${m.id}" aria-label="Excluir posição">✕</button>
+        </span>
+      </div>
+      ${m.detalhes ? `<p class="pos-detalhes">${nl2br(m.detalhes)}</p>` : ''}
+      ${m.video ? `<button class="btn play-btn" data-play="${m.id}">▶ Ver vídeo</button>` : '<span class="muted small">Sem vídeo</span>'}
+    </div>`).join('') : '<p class="muted small">Adicione as posições da aula com os detalhes e o vídeo de cada uma.</p>'}
+    ${fotos.length ? `<h3 class="fotos-titulo">Fotos</h3><div class="fotos-grid">${fotos.map((f) => `<button class="foto-thumb" data-foto="${f.id}" aria-label="Abrir foto ${esc(f.legenda)}"><img src="${f.dados}" alt="${esc(f.legenda || 'Foto')}" loading="lazy"></button>`).join('')}</div>` : ''}
+    <div class="midia-botoes">
+      <button class="btn small-btn" id="add-posicao">+ Posição</button>
+      <label class="btn ghost small-btn">+ Foto<input type="file" accept="image/*" multiple id="input-foto" hidden></label>
+    </div>`;
 }
 
 function renderMidias() {
@@ -576,6 +572,36 @@ async function comprimirFoto(file) {
   throw new Error('grande');
 }
 
+// Envia o vídeo para o Cloudinary, mostrando o progresso.
+function enviarVideo(file, onProgresso) {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('upload_preset', cloudinaryConfig.uploadPreset);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudinaryConfig.cloudName)}/video/upload`);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgresso(e.loaded / e.total);
+    xhr.onload = () => {
+      let r = null;
+      try { r = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status < 300 && r?.secure_url) resolve(r);
+      else reject(new Error(r?.error?.message || `Erro ${xhr.status}`));
+    };
+    xhr.onerror = () => reject(new Error('rede'));
+    xhr.send(fd);
+  });
+}
+// Versão em MP4 (toca em iPhone e Android) e uma imagem de capa.
+function videoDoCloudinary(r) {
+  const base = r.secure_url;
+  const semExt = base.replace(/\.[^./]+$/, '');
+  return {
+    url: `${semExt.replace('/video/upload/', '/video/upload/q_auto,vc_auto/')}.mp4`,
+    original: base,
+    poster: `${semExt.replace('/video/upload/', '/video/upload/so_1/')}.jpg`,
+  };
+}
+
 async function apagarMidiasDoPlano(planoId) {
   try {
     const itens = await store.listWhere('midias', 'planoId', planoId);
@@ -583,27 +609,88 @@ async function apagarMidiasDoPlano(planoId) {
   } catch (e) { console.error(e); }
 }
 
-function formVideo(planoId) {
+function formPosicao(planoId, pos) {
+  const temVideo = !!pos?.video;
   openModal(`
-    <h2>Adicionar vídeo</h2>
-    <form id="f-video" class="form">
-      <label>Link do vídeo<input name="url" type="url" required placeholder="https://youtu.be/…" autocapitalize="off"></label>
-      <label>Nome da posição (opcional)<input name="legenda" placeholder="Ex.: Armlock da guarda fechada"></label>
-      <p class="muted small">Cole o link do <b>YouTube</b> (pode ser vídeo "Não listado"), do <b>Google Drive</b> ou do Instagram. Vídeos do YouTube e do Drive tocam aqui dentro do plano.</p>
+    <h2>${pos ? 'Editar posição' : 'Nova posição'}</h2>
+    <form id="f-pos" class="form">
+      <label>Posição<input name="nome" required value="${esc(pos?.nome)}" placeholder="Ex.: Armlock da guarda fechada"></label>
+      <label>Detalhes da posição<textarea name="detalhes" rows="4" placeholder="Ex.: Quebrar a postura, pé no quadril, girar 90°, joelhos fechados…">${esc(pos?.detalhes)}</textarea></label>
+      <div class="video-escolha">
+        <span class="label-like">Vídeo</span>
+        ${temVideo ? `<p class="small">✅ Esta posição já tem vídeo. Escolha outro para trocar.</p>
+          <label class="check"><input type="checkbox" name="removerVideo"> Remover o vídeo</label>` : ''}
+        ${videoConfigurado()
+          ? `<label class="btn ghost full file-btn">🎥 Gravar ou escolher da galeria<input type="file" accept="video/*" name="arquivo" hidden></label>
+             <span class="muted small" id="nome-arquivo"></span>`
+          : '<p class="muted small">Envio de vídeo do celular ainda não configurado (veja o GUIA, Parte 6). Por enquanto, dá para colar um link.</p>'}
+        <label class="small muted">ou cole um link do YouTube / Google Drive<input name="link" type="url" autocapitalize="off" placeholder="https://…" value="${esc(pos?.video?.link || '')}"></label>
+      </div>
+      <div class="upload-progress" hidden><div class="progress"><span style="width:0%"></span></div><p class="muted small center">Enviando vídeo… <b>0%</b></p></div>
       <div class="sheet-actions">
         <button type="button" class="btn ghost" data-close>Cancelar</button>
-        <button class="btn" type="submit">Adicionar</button>
+        <button class="btn" type="submit">Salvar</button>
       </div>
     </form>`, (s) => {
-    $('#f-video', s).onsubmit = (e) => {
+    const arqInput = $('input[name=arquivo]', s);
+    arqInput?.addEventListener('change', () => {
+      const f = arqInput.files[0];
+      $('#nome-arquivo', s).textContent = f ? `${f.name || 'vídeo'} · ${(f.size / 1048576).toFixed(1)} MB` : '';
+    });
+    $('#f-pos', s).onsubmit = async (e) => {
       e.preventDefault();
-      const f = Object.fromEntries(new FormData(e.target));
-      const url = f.url.trim();
-      if (!linkValido(url)) { toast('Link inválido. Copie o link completo do vídeo.'); return; }
+      const form = e.target;
+      const nome = form.nome.value.trim();
+      const detalhes = form.detalhes.value.trim();
+      const link = form.link.value.trim();
+      const arquivo = arqInput?.files[0];
+      const dados = { nome, detalhes };
+      if (link && !linkValido(link)) { toast('Link inválido. Copie o link completo do vídeo.'); return; }
+      if (arquivo) {
+        if (arquivo.size > LIMITE_VIDEO) { toast('Vídeo muito grande (máx. 100 MB). Corte o vídeo na galeria e tente de novo.'); return; }
+        const barra = $('.upload-progress', s);
+        barra.hidden = false;
+        s.querySelectorAll('button').forEach((b) => (b.disabled = true));
+        try {
+          const r = await enviarVideo(arquivo, (p) => {
+            $('.upload-progress .progress span', s).style.width = `${Math.round(p * 100)}%`;
+            $('.upload-progress b', s).textContent = `${Math.round(p * 100)}%`;
+          });
+          dados.video = videoDoCloudinary(r);
+        } catch (err) {
+          console.error(err);
+          barra.hidden = true;
+          s.querySelectorAll('button').forEach((b) => (b.disabled = false));
+          toast('Não foi possível enviar o vídeo. Verifique a internet e tente de novo.');
+          return;
+        }
+      } else if (link && link !== pos?.video?.link) {
+        dados.video = { link, url: link };
+      } else if (form.removerVideo?.checked) {
+        dados.video = null;
+      }
       closeModal();
-      salvar(store.add('midias', { planoId, tipo: 'video', url, legenda: f.legenda.trim() }), 'Vídeo adicionado');
+      if (pos) salvar(store.update('midias', pos.id, dados), 'Posição salva');
+      else salvar(store.add('midias', { planoId, tipo: 'posicao', ...dados }), 'Posição adicionada');
     };
   });
+}
+
+function verVideo(pos) {
+  const v = pos.video;
+  const emb = v.link ? embedVideo(v.link) : null;
+  let player;
+  if (emb) player = `<div class="video-frame"><iframe src="${esc(emb)}" title="${esc(pos.nome)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>`;
+  else if (v.link) player = `<p class="muted">Este vídeo abre no aplicativo de origem.</p><a class="btn full" href="${esc(v.link)}" target="_blank" rel="noopener">Abrir vídeo</a>`;
+  else player = `<video class="video-player" controls playsinline autoplay ${v.poster ? `poster="${esc(v.poster)}"` : ''}>
+      <source src="${esc(v.url)}" type="video/mp4">
+      ${v.original ? `<source src="${esc(v.original)}">` : ''}
+    </video>`;
+  openModal(`
+    <h2>${esc(pos.nome)}</h2>
+    ${player}
+    ${pos.detalhes ? `<p class="pos-detalhes">${nl2br(pos.detalhes)}</p>` : ''}
+    <div class="sheet-actions"><button class="btn" data-close>Fechar</button></div>`);
 }
 
 function verFoto(f) {
@@ -626,7 +713,14 @@ function verFoto(f) {
 
 function bindMidias(el) {
   const planoId = midia.planoId;
-  $('#add-video', el)?.addEventListener('click', () => formVideo(planoId));
+  const achar = (id) => midia.itens?.find((m) => m.id === id);
+  $('#add-posicao', el)?.addEventListener('click', () => formPosicao(planoId));
+  el.querySelectorAll('[data-play]').forEach((b) => (b.onclick = () => { const m = achar(b.dataset.play); if (m?.video) verVideo(m); }));
+  el.querySelectorAll('[data-edit-pos]').forEach((b) => (b.onclick = () => { const m = achar(b.dataset.editPos); if (m) formPosicao(planoId, m); }));
+  el.querySelectorAll('[data-del-pos]').forEach((b) => (b.onclick = async () => {
+    const m = achar(b.dataset.delPos);
+    if (m && await confirmar('Excluir posição?', m.nome)) salvar(store.remove('midias', m.id), 'Posição excluída');
+  }));
   $('#input-foto', el)?.addEventListener('change', async (e) => {
     const arquivos = [...e.target.files];
     e.target.value = '';
@@ -643,13 +737,7 @@ function bindMidias(el) {
     }
     toast(arquivos.length > 1 ? 'Fotos adicionadas' : 'Foto adicionada');
   });
-  el.querySelectorAll('[data-foto]').forEach((b) => (b.onclick = () => {
-    const f = midia.itens?.find((m) => m.id === b.dataset.foto);
-    if (f) verFoto(f);
-  }));
-  el.querySelectorAll('[data-del-midia]').forEach((b) => (b.onclick = async () => {
-    if (await confirmar('Excluir vídeo?', 'O link será removido deste plano.')) salvar(store.remove('midias', b.dataset.delMidia), 'Vídeo removido');
-  }));
+  el.querySelectorAll('[data-foto]').forEach((b) => (b.onclick = () => { const f = achar(b.dataset.foto); if (f) verFoto(f); }));
 }
 
 function telaLogin() {
@@ -730,7 +818,7 @@ function formPlano(plano, copia, dataPadrao, turmaPadrao) {
       } else {
         try {
           const id = await store.add('planos', f);
-          toast('Plano criado. Adicione fotos e vídeos abaixo.');
+          toast('Plano criado. Adicione as posições e os vídeos abaixo.');
           location.hash = `#/plano/${id}`;
         } catch (err) { salvar(Promise.reject(err)); }
       }

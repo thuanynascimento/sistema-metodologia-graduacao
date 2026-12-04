@@ -111,32 +111,42 @@ O GitHub Pages gratuito só publica repositórios públicos. Isso é seguro: o c
 
 ---
 
-## Parte 6. Fotos e vídeos nos planos de aula
+## Parte 6. Posições, vídeos e fotos nos planos de aula
 
-### Ativar (uma vez só)
+Dentro de cada plano de aula há a área **Posições e vídeos**. Cada posição tem o nome (ex.: *Armlock da guarda fechada*), os detalhes e um botão **▶ Ver vídeo**. Os vídeos são gravados na hora ou escolhidos da galeria do celular.
 
-O app guarda as fotos e os vídeos numa parte nova do banco de dados, e ela precisa de uma regra a mais:
+### A) Regra nova no Firebase (uma vez só)
 
-1. Abra **console.firebase.google.com/project/wise-bjj/firestore/rules** (no celular, use **••• → Solicitar site para computador**).
-2. Logo abaixo da linha que começa com `match /planos/{id}`, acrescente esta linha:
+1. Abra **console.firebase.google.com/project/wise-bjj/firestore/rules** (no celular: **••• → Solicitar site para computador**).
+2. Logo abaixo da linha que começa com `match /planos/{id}`, acrescente:
    `    match /midias/{id}     { allow read, write: if liberado(); }`
 3. Toque em **Publicar**.
 
+### B) Conta gratuita para os vídeos (Cloudinary, sem cartão)
+
+1. Abra **cloudinary.com** → **Sign up for free**. Pode entrar com a conta Google do Erick.
+2. Se perguntar o tipo de uso, escolha qualquer opção (ex.: *Personal project*).
+3. No painel inicial (**Dashboard** / *Product Environment*), copie o **Cloud name**, um nome curto como `dxyz123ab`.
+4. Toque na engrenagem **Settings** → **Upload** → **Upload presets** (em algumas versões, *Upload presets* fica direto no menu da esquerda) → **Add upload preset**.
+5. Preencha:
+   - **Upload preset name:** `wise_bjj`
+   - **Signing mode:** **Unsigned** ← importante
+   - **Folder** (ou *Asset folder*): `wise-bjj`
+6. Toque em **Save**.
+7. **Mande para o Claude** o *Cloud name* e o nome do preset (`wise_bjj`). Ele coloca no app.
+
+> Plano gratuito do Cloudinary: cerca de 25 GB por mês somando o que fica guardado e o que é assistido. Sobra para vídeos curtos de posições. Cada vídeo pode ter **até 100 MB**: se for maior, corte na galeria do celular antes.
+>
+> Ao excluir uma posição no app, o vídeo continua guardado no Cloudinary. Para liberar espaço, apague em **Media Library → pasta wise-bjj**.
+
 ### Como usar
 
-- Abra um plano de aula → **Fotos e vídeos** → **+ Foto**: escolha fotos da galeria ou tire na hora. O app diminui o tamanho delas sozinho.
-- **+ Vídeo**: cole o link do vídeo da posição.
+1. Abra um plano de aula → **+ Posição**.
+2. Escreva a posição e os detalhes.
+3. Toque em **🎥 Gravar ou escolher da galeria** → escolha o vídeo → **Salvar** (aparece a porcentagem do envio).
+4. Na posição aparece o botão **▶ Ver vídeo**, que toca o vídeo ali mesmo.
 
-### Como colocar um vídeo no YouTube sem ficar público
-
-1. No app do **YouTube**, toque em **+** → **Vídeo** → escolha o vídeo.
-2. Em **Visibilidade**, escolha **Não listado**: só quem tem o link consegue ver.
-3. Publique, depois toque em **Compartilhar** → **Copiar link**.
-4. No Wise BJJ, abra o plano → **+ Vídeo** → cole o link.
-
-Também funciona com o **Google Drive** (no Drive: **Compartilhar** → *Qualquer pessoa com o link* → copiar o link).
-
-> Enviar o arquivo de vídeo direto para o app exigiria o plano pago do Firebase. Por isso usamos o link: continua 100% gratuito.
+Também dá para colar um link do YouTube ou do Google Drive no lugar de enviar o arquivo. E o **+ Foto** adiciona fotos das posições.
 
 ---
 

@@ -1,6 +1,6 @@
 // Service worker: deixa o app abrir rápido e funcionar sem internet.
 // Os dados (Firestore) têm cache próprio; aqui guardamos só os arquivos do app.
-const CACHE = 'wisebjj-v6';
+const CACHE = 'wisebjj-v7';
 const ARQUIVOS = [
   './',
   'index.html',
@@ -9,6 +9,7 @@ const ARQUIVOS = [
   'js/store.js',
   'js/belts.js',
   'js/firebase-config.js',
+  'js/cloudinary-config.js',
   'assets/logo-wise-bjj.png',
   'icons/icon-192.png',
   'icons/apple-touch-icon.png',
