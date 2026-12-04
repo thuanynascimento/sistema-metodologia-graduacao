@@ -24,9 +24,10 @@ App de celular **interno e gratuito** para os professores de uma academia de jiu
 - PWA sem build: HTML, CSS e JS puros (`index.html`, `css/style.css`, `js/*.js`, `sw.js`, `manifest.webmanifest`). Firebase JS SDK 10 via CDN (gstatic).
 - `js/belts.js`: 17 faixas na ordem: Branca; infantis (Cinza e Branca … Verde e Preta); adulto (Azul, Roxa, Marrom, Preta).
 - `js/store.js`: Firestore em tempo real (cache offline) + login. Com `firebase-config.js` vazio, roda em **modo demonstração** (localStorage).
-- Coleções: `requisitos` {faixaId, texto, ordem}, `alunos` {nome, faixaId, graus, nascimento, observacoes, concluidos{reqId:bool}, historico[{faixaId,data}]}, `planos` {titulo, data, turma, aquecimento, tecnica, drills, especifico, rola, observacoes}, `acessos/{email}`, `pedidos/{email}`. Todos os documentos levam criadoEm, atualizadoEm e autor.
+- Coleções: `requisitos` {faixaId, texto, ordem}, `alunos` {nome, faixaId, graus, nascimento, observacoes, concluidos{reqId:bool}, historico[{faixaId,data}]}, `planos` {titulo, data, turma, aquecimento, tecnica, drills, especifico, rola, observacoes} e, na mesma coleção, documentos de mês {tipo:'mes', mes:'AAAA-MM', tema, semanas:{'1':'o que foi feito',...}} (ficam em `planos` para não precisar mudar as regras do Firestore), `acessos/{email}`, `pedidos/{email}`. Todos os documentos levam criadoEm, atualizadoEm e autor.
 - **Acesso:** a administradora é definida só nas regras. Quem cria conta e não está liberado vê "Aguardando liberação", e o pedido vai para `pedidos`. A administradora aprova em **⋯ → Gerenciar acessos** (ou pelo aviso laranja na aba Faixas), pode liberar um e-mail antes ou remover alguém.
-- Ao mudar arquivos do app, aumente a versão de `CACHE` em `sw.js` (hoje `wisebjj-v3`).
+- **Planos de aula por mês:** a aba lista os meses (#/planos). Cada mês (#/mes/AAAA-MM) tem o tema do mês e as semanas (de segunda a domingo), e cada semana tem o resumo "O que foi feito" e os planos de aula daquela semana (pela data).
+- Ao mudar arquivos do app, aumente a versão de `CACHE` em `sw.js` (hoje `wisebjj-v4`).
 - `GUIA.md`: passo a passo para a dona (Firebase, Pages, instalar, liberar pessoas).
 
 ## Histórico
@@ -34,5 +35,7 @@ App de celular **interno e gratuito** para os professores de uma academia de jiu
 1. App criado: faixas com requisitos, alunos (graus, checklist, progresso, graduar, histórico), planos de aula em tempo real.
 2. Liberação de acesso pelo próprio app (pedido → aprovar).
 3. Firebase `wise-bjj` configurado, repositório tornado público, GitHub Pages ligado no `main`, domínio autorizado. App no ar e testado (tela de login carrega sem erros).
+
+4. Planos de aula organizados por mês → semanas, com tema do mês e resumo "O que foi feito" de cada semana.
 
 Próximo passo da dona: criar a conta de administradora no app, instalar no celular, compartilhar o link e aprovar o outro professor.

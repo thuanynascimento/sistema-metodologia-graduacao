@@ -264,35 +264,164 @@ const SECOES_PLANO = [
   ['observacoes', 'Observações'],
 ];
 
+// Planos de aula organizados por mês → semanas.
+// O "mês" é um documento na coleção planos com tipo 'mes' (tema do mês e resumo de cada semana).
+const aulas = () => data.planos.filter((p) => p.tipo !== 'mes');
+const docsMes = () => data.planos.filter((p) => p.tipo === 'mes');
+const docDoMes = (ym) => docsMes().find((m) => m.mes === ym);
+const mesAtual = () => hojeISO().slice(0, 7);
+function nomeMes(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const n = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long' });
+  return `${n[0].toUpperCase()}${n.slice(1)} de ${y}`;
+}
+// Semanas do mês de segunda a domingo (a primeira e a última podem ser mais curtas).
+function semanasDoMes(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const ultimo = new Date(y, m, 0).getDate();
+  const semanas = [];
+  let ini = 1;
+  for (let d = 1; d <= ultimo; d++) {
+    if (d === ultimo || new Date(y, m - 1, d).getDay() === 0) {
+      semanas.push({ n: semanas.length + 1, ini, fim: d });
+      ini = d + 1;
+    }
+  }
+  return semanas;
+}
+const diaISO = (ym, d) => `${ym}-${String(d).padStart(2, '0')}`;
+const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const diaSemana = (iso) => { const [y, m, d] = iso.split('-').map(Number); return DIAS[new Date(y, m - 1, d).getDay()]; };
+
+function mesesExistentes() {
+  const set = new Set(docsMes().map((m) => m.mes));
+  aulas().forEach((p) => p.data && set.add(p.data.slice(0, 7)));
+  return [...set].sort().reverse();
+}
+
 function telaPlanos() {
-  const lista = [...data.planos].sort((a, b) => (b.data || '').localeCompare(a.data || '') || (b.atualizadoEm || 0) - (a.atualizadoEm || 0));
-  const hoje = hojeISO();
+  const meses = mesesExistentes();
+  const atual = mesAtual();
   return `${header('Planos de aula')}
   <main class="content">
-    ${lista.length ? `<div class="list">${lista.map((p) => `
-      <a class="row" href="#/plano/${p.id}">
+    ${meses.length ? `<div class="list">${meses.map((ym) => {
+      const doc = docDoMes(ym);
+      const qtd = aulas().filter((p) => p.data?.startsWith(ym)).length;
+      return `<a class="row" href="#/mes/${ym}">
         <div class="row-main">
-          <span class="date-chip ${p.data === hoje ? 'today' : ''}">${p.data === hoje ? 'Hoje' : fmtData(p.data)}</span>
-          <strong>${esc(p.titulo)}</strong>
-          ${p.turma ? `<span class="muted small">${esc(p.turma)}</span>` : ''}
-          <span class="muted small">Atualizado por ${esc(p.autor || '—')} · ${fmtQuando(p.atualizadoEm)}</span>
+          ${ym === atual ? '<span class="date-chip today">Mês atual</span>' : ''}
+          <strong>${nomeMes(ym)}</strong>
+          ${doc?.tema ? `<span class="muted small clamp">${esc(doc.tema)}</span>` : ''}
+          <span class="muted small">${qtd} plano${qtd === 1 ? '' : 's'} de aula</span>
         </div>
         <span class="chev">›</span>
-      </a>`).join('')}</div>`
-      : '<p class="muted empty">Nenhum plano de aula ainda. Toque em + para criar o primeiro: ele aparece na hora no celular do outro professor.</p>'}
+      </a>`;
+    }).join('')}</div>`
+      : '<p class="muted empty">Nenhum mês criado ainda. Toque em + para criar o primeiro mês e organizar as aulas por semana.</p>'}
   </main>
-  <button class="fab" id="add-plano" aria-label="Novo plano de aula">+</button>
+  <button class="fab" id="add-mes" aria-label="Novo mês">+</button>
   ${tabbar('planos')}`;
 }
 
-function telaPlano(id) {
-  const p = data.planos.find((x) => x.id === id);
-  if (!p) return `${header('Plano de aula', '#/planos')}<main class="content"><p class="muted empty">Plano não encontrado.</p></main>${tabbar('planos')}`;
-  const secoes = SECOES_PLANO.filter(([k]) => p[k]?.trim());
-  return `${header('Plano de aula', '#/planos')}
+function telaMes(ym) {
+  if (!/^\d{4}-\d{2}$/.test(ym || '')) return telaPlanos();
+  const doc = docDoMes(ym);
+  const hoje = hojeISO();
+  const doMes = aulas().filter((p) => p.data?.startsWith(ym)).sort((a, b) => a.data.localeCompare(b.data) || (a.criadoEm || 0) - (b.criadoEm || 0));
+  const [, mm] = ym.split('-');
+  return `${header(nomeMes(ym), '#/planos')}
   <main class="content">
     <section class="card">
-      <span class="date-chip">${fmtData(p.data)}</span>
+      <div class="card-head"><h2>Tema do mês</h2><button class="mini" id="editar-tema" aria-label="Editar tema">✎</button></div>
+      ${doc?.tema ? `<p>${nl2br(doc.tema)}</p>` : '<p class="muted">Toque no lápis para escrever o tema ou objetivo do mês (ex.: guarda fechada, quedas…).</p>'}
+    </section>
+    ${semanasDoMes(ym).map((w) => {
+      const ini = diaISO(ym, w.ini);
+      const fim = diaISO(ym, w.fim);
+      const daSemana = doMes.filter((p) => p.data >= ini && p.data <= fim);
+      const resumo = doc?.semanas?.[w.n] || '';
+      const atual = hoje >= ini && hoje <= fim;
+      return `<section class="card semana ${atual ? 'atual' : ''}">
+        <div class="card-head">
+          <div><h2>Semana ${w.n}</h2><span class="muted small">${String(w.ini).padStart(2, '0')} a ${String(w.fim).padStart(2, '0')}/${mm}${atual ? ' · <b class="tag">Esta semana</b>' : ''}</span></div>
+          <button class="mini" data-resumo="${w.n}" aria-label="Editar o que foi feito na semana ${w.n}">✎</button>
+        </div>
+        <h3>O que foi feito</h3>
+        ${resumo ? `<p>${nl2br(resumo)}</p>` : `<p class="muted small">Ainda sem resumo. Toque no lápis para anotar o que foi trabalhado nesta semana.</p>`}
+        ${daSemana.length ? `<div class="list flush aulas">${daSemana.map((p) => `
+          <a class="row" href="#/plano/${p.id}">
+            <span class="date-chip ${p.data === hoje ? 'today' : ''}">${p.data === hoje ? 'Hoje' : `${diaSemana(p.data)} ${p.data.slice(8)}`}</span>
+            <div class="row-main"><strong>${esc(p.titulo)}</strong>${p.turma ? `<span class="muted small">${esc(p.turma)}</span>` : ''}</div>
+            <span class="chev">›</span>
+          </a>`).join('')}</div>` : ''}
+        <button class="btn ghost full" data-add-aula="${atual ? hoje : ini}">+ Plano de aula</button>
+      </section>`;
+    }).join('')}
+    ${doc ? '<div class="row-actions"><button class="btn ghost danger-text" id="excluir-mes">Excluir mês</button></div>' : ''}
+  </main>${tabbar('planos')}`;
+}
+
+function formMes() {
+  openModal(`
+    <h2>Novo mês</h2>
+    <form id="f-mes" class="form">
+      <label>Mês<input type="month" name="mes" required value="${mesAtual()}"></label>
+      <label>Tema do mês (opcional)<textarea name="tema" rows="2" placeholder="Ex.: Guarda fechada e raspagens"></textarea></label>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button class="btn" type="submit">Criar</button>
+      </div>
+    </form>`, (s) => {
+    $('#f-mes', s).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      closeModal();
+      const ym = f.mes;
+      const doc = docDoMes(ym);
+      if (doc) {
+        if (f.tema.trim()) await salvar(store.update('planos', doc.id, { tema: f.tema.trim() }));
+      } else {
+        await salvar(store.add('planos', { tipo: 'mes', mes: ym, tema: f.tema.trim(), semanas: {} }), `${nomeMes(ym)} criado`);
+      }
+      location.hash = `#/mes/${ym}`;
+    };
+  });
+}
+
+// Garante que o mês tem seu documento (para guardar tema e resumos) e devolve o id.
+async function garantirDocMes(ym) {
+  const doc = docDoMes(ym);
+  if (doc) return doc.id;
+  return store.add('planos', { tipo: 'mes', mes: ym, tema: '', semanas: {} });
+}
+
+function formTexto(titulo, valor, placeholder, onSave) {
+  openModal(`
+    <h2>${esc(titulo)}</h2>
+    <form id="f-texto" class="form">
+      <textarea name="texto" rows="6" placeholder="${esc(placeholder)}">${esc(valor)}</textarea>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button class="btn" type="submit">Salvar</button>
+      </div>
+    </form>`, (s) => {
+    $('#f-texto', s).onsubmit = (e) => {
+      e.preventDefault();
+      const texto = new FormData(e.target).get('texto').trim();
+      closeModal();
+      onSave(texto);
+    };
+  });
+}
+
+function telaPlano(id) {
+  const p = aulas().find((x) => x.id === id);
+  if (!p) return `${header('Plano de aula', '#/planos')}<main class="content"><p class="muted empty">Plano não encontrado.</p></main>${tabbar('planos')}`;
+  const secoes = SECOES_PLANO.filter(([k]) => p[k]?.trim());
+  return `${header('Plano de aula', p.data ? `#/mes/${p.data.slice(0, 7)}` : '#/planos')}
+  <main class="content">
+    <section class="card">
+      <span class="date-chip">${diaSemana(p.data)} · ${fmtData(p.data)}</span>
       <h2 class="plano-titulo">${esc(p.titulo)}</h2>
       ${p.turma ? `<p class="muted">Turma: ${esc(p.turma)}</p>` : ''}
     </section>
@@ -357,8 +486,8 @@ function formAluno(aluno, faixaPadrao) {
   });
 }
 
-function formPlano(plano, copia) {
-  const p = plano || { data: hojeISO() };
+function formPlano(plano, copia, dataPadrao) {
+  const p = plano || { data: dataPadrao || hojeISO() };
   openModal(`
     <h2>${plano && !copia ? 'Editar plano de aula' : 'Novo plano de aula'}</h2>
     <form id="f-plano" class="form">
@@ -381,9 +510,9 @@ function formPlano(plano, copia) {
         await salvar(store.update('planos', plano.id, f), 'Plano salvo');
       } else {
         try {
-          const id = await store.add('planos', f);
+          await store.add('planos', f);
           toast('Plano criado');
-          location.hash = `#/plano/${id}`;
+          location.hash = `#/mes/${f.data.slice(0, 7)}`;
         } catch (err) { salvar(Promise.reject(err)); }
       }
     };
@@ -503,17 +632,39 @@ function bind(rota, param) {
     };
   }
 
-  if (rota === 'planos') $('#add-plano').onclick = () => formPlano();
+  if (rota === 'planos') $('#add-mes').onclick = () => formMes();
+
+  if (rota === 'mes') {
+    const ym = param;
+    $('#editar-tema').onclick = () => formTexto('Tema do mês', docDoMes(ym)?.tema || '', 'Ex.: Guarda fechada e raspagens', async (tema) => {
+      try { const id = await garantirDocMes(ym); await salvar(store.update('planos', id, { tema }), 'Tema salvo'); } catch (e) { salvar(Promise.reject(e)); }
+    });
+    app.querySelectorAll('[data-resumo]').forEach((b) => (b.onclick = () => {
+      const n = b.dataset.resumo;
+      formTexto(`Semana ${n}: o que foi feito`, docDoMes(ym)?.semanas?.[n] || '', 'Ex.: Revisamos passagem de guarda; rola específico de guarda fechada; kids treinaram quedas.', async (texto) => {
+        try { const id = await garantirDocMes(ym); await salvar(store.update('planos', id, { [`semanas.${n}`]: texto }), 'Semana salva'); } catch (e) { salvar(Promise.reject(e)); }
+      });
+    }));
+    app.querySelectorAll('[data-add-aula]').forEach((b) => (b.onclick = () => formPlano(null, false, b.dataset.addAula)));
+    $('#excluir-mes')?.addEventListener('click', async () => {
+      const qtd = aulas().filter((p) => p.data?.startsWith(ym)).length;
+      if (await confirmar(`Excluir ${nomeMes(ym)}?`, qtd ? `O tema, os resumos das semanas e os ${qtd} plano(s) de aula deste mês serão apagados.` : 'O tema e os resumos das semanas serão apagados.')) {
+        const ids = [docDoMes(ym)?.id, ...aulas().filter((p) => p.data?.startsWith(ym)).map((p) => p.id)].filter(Boolean);
+        await salvar(Promise.all(ids.map((id) => store.remove('planos', id))), 'Mês excluído');
+        location.hash = '#/planos';
+      }
+    });
+  }
 
   if (rota === 'plano') {
-    const p = data.planos.find((x) => x.id === param);
+    const p = aulas().find((x) => x.id === param);
     if (!p) return;
     $('#editar-plano').onclick = () => formPlano(p);
     $('#duplicar-plano').onclick = () => formPlano({ ...p, titulo: `${p.titulo} (cópia)` }, true);
     $('#excluir-plano').onclick = async () => {
       if (await confirmar('Excluir plano de aula?', p.titulo)) {
         await salvar(store.remove('planos', p.id), 'Plano excluído');
-        location.hash = '#/planos';
+        location.hash = `#/mes/${p.data.slice(0, 7)}`;
       }
     };
   }
@@ -665,6 +816,7 @@ function render() {
     aluno: () => telaAluno(param),
     planos: telaPlanos,
     plano: () => telaPlano(param),
+    mes: () => telaMes(param),
     acessos: telaAcessos,
   };
   const carregando = colecoes().some((c) => !loaded.has(c));
