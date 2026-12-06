@@ -29,7 +29,7 @@ App de celular **interno e gratuito** para os professores de uma academia de jiu
 - **Acesso:** a administradora é definida só nas regras. Quem cria conta e não está liberado vê "Aguardando liberação", e o pedido vai para `pedidos`. A administradora aprova em **⋯ → Gerenciar acessos** (ou pelo aviso laranja na aba Faixas), pode liberar um e-mail antes ou remover alguém.
 - **Planos de aula por turma e mês:** abas **Kids 1 | Kids 2 | Adulto** no topo (#/planos/<turma>; o app lembra a última turma escolhida). Cada turma tem seus próprios meses. Cada mês (#/mes/<turma>/AAAA-MM) tem o tema do mês e as semanas (de segunda a domingo), e cada semana tem o resumo "O que foi feito" e os planos de aula daquela semana (pela data).
 - **Posições, vídeos e fotos no plano de aula:** área "Posições e vídeos" em cada plano. Posição = {nome, detalhes, botão **▶ Ver vídeo**}. A dona quer **o próprio vídeo (gravado ou da galeria)** e **escolheu o Cloudinary gratuito** (não quis cadastrar cartão no Firebase Blaze). Upload *unsigned* direto do celular (`js/cloudinary-config.js`: cloudName + uploadPreset; vazio = só link), limite de 100 MB; a reprodução usa MP4 `q_auto,vc_auto` com o original como reserva. Também aceita link do YouTube/Drive. Fotos: reduzidas no aparelho, salvas no Firestore. Excluir no app não apaga o arquivo do Cloudinary.
-- Ao mudar arquivos do app, aumente a versão de `CACHE` em `sw.js` (hoje `wisebjj-v8`).
+- Ao mudar arquivos do app, aumente a versão de `CACHE` em `sw.js` (hoje `wisebjj-v9`).
 - `GUIA.md`: passo a passo para a dona (Firebase, Pages, instalar, liberar pessoas).
 
 ## Histórico
@@ -41,5 +41,6 @@ App de celular **interno e gratuito** para os professores de uma academia de jiu
 4. Planos de aula organizados por mês → semanas, com tema do mês e resumo "O que foi feito" de cada semana.
 5. Abas Kids 1, Kids 2 e Adulto nos planos de aula, cada uma com seus meses e semanas.
 6. Posições com detalhes e vídeo próprio (Cloudinary) e fotos nos planos de aula. Regra `midias` publicada no console. Cloudinary: cloud name `ivgpkl5l`, upload preset `wise_bjj` (Unsigned, pasta `wise-bjj`).
+7. Antes de apagar qualquer coisa (aluno, requisito, mês, plano, posição, vídeo, foto), o app pergunta "Tem certeza?" com Cancelar e Sim, apagar.
 
 Próximo passo da dona: criar a conta de administradora no app, instalar no celular, compartilhar o link e aprovar o outro professor.

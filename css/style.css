@@ -345,3 +345,6 @@ input[type='date'] { min-height: 50px; }
 .check { display: flex; flex-direction: row !important; align-items: center; gap: 8px; }
 .check input { width: auto; }
 .upload-progress { margin-top: 4px; }
+
+/* Confirmação antes de apagar */
+.aviso-apagar { color: var(--perigo); font-weight: 600; margin: 4px 0 0; }

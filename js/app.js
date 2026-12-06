@@ -70,17 +70,23 @@ function openModal(html, onMount) {
 function closeModal() {
   modalRoot.innerHTML = '';
 }
-function confirmar(titulo, texto, botao = 'Excluir') {
+// Pergunta antes de apagar: "Tem certeza?" com os botões Cancelar e Sim, apagar.
+function confirmar(titulo, texto, botao = 'Sim, apagar') {
   return new Promise((resolve) => {
+    let respondeu = false;
+    const responder = (v) => { if (!respondeu) { respondeu = true; resolve(v); } };
     openModal(`
       <h2>${esc(titulo)}</h2>
-      <p class="muted">${esc(texto)}</p>
+      ${texto ? `<p class="muted">${esc(texto)}</p>` : ''}
+      <p class="aviso-apagar">Tem certeza? Depois de apagar, não dá para desfazer.</p>
       <div class="sheet-actions">
         <button class="btn ghost" data-close>Cancelar</button>
         <button class="btn danger" id="ok">${esc(botao)}</button>
       </div>`, (s) => {
-      $('#ok', s).onclick = () => { closeModal(); resolve(true); };
-      s.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => resolve(false)));
+      $('#ok', s).onclick = () => { closeModal(); responder(true); };
+      s.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => responder(false)));
+      // Tocar fora da janela também conta como Cancelar.
+      $('.sheet-backdrop', modalRoot).addEventListener('click', (e) => { if (e.target === e.currentTarget) responder(false); });
     });
   });
 }
@@ -166,7 +172,7 @@ function telaFaixa(id) {
             <button class="mini" data-up="${r.id}" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button>
             <button class="mini" data-down="${r.id}" ${i === reqs.length - 1 ? 'disabled' : ''} aria-label="Descer">↓</button>
             <button class="mini" data-edit-req="${r.id}" aria-label="Editar">✎</button>
-            <button class="mini danger" data-del-req="${r.id}" aria-label="Excluir">✕</button>
+            <button class="mini danger" data-del-req="${r.id}" aria-label="Apagar">✕</button>
           </span>
         </li>`).join('')}
       </ol>` : '<p class="muted">Nenhum requisito ainda. Adicione abaixo: técnicas, tempo de treino, frequência, comportamento…</p>'}
@@ -252,7 +258,7 @@ function telaAluno(id) {
 
     <div class="row-actions">
       <button class="btn ghost" id="editar-aluno">Editar dados</button>
-      <button class="btn ghost danger-text" id="excluir-aluno">Excluir aluno</button>
+      <button class="btn ghost danger-text" id="excluir-aluno">Apagar aluno</button>
     </div>
   </main>${tabbar('alunos')}`;
 }
@@ -387,7 +393,7 @@ function telaMes(t, ym) {
         <button class="btn ghost full" data-add-aula="${atual ? hoje : ini}">+ Plano de aula</button>
       </section>`;
     }).join('')}
-    ${doc ? '<div class="row-actions"><button class="btn ghost danger-text" id="excluir-mes">Excluir mês</button></div>' : ''}
+    ${doc ? '<div class="row-actions"><button class="btn ghost danger-text" id="excluir-mes">Apagar mês</button></div>' : ''}
   </main>${tabbar('planos')}`;
 }
 
@@ -461,7 +467,7 @@ function telaPlano(id) {
     <div class="row-actions">
       <button class="btn" id="editar-plano">Editar</button>
       <button class="btn ghost" id="duplicar-plano">Duplicar</button>
-      <button class="btn ghost danger-text" id="excluir-plano">Excluir</button>
+      <button class="btn ghost danger-text" id="excluir-plano">Apagar plano</button>
     </div>
   </main>${tabbar('planos')}`;
 }
@@ -524,7 +530,7 @@ function midiasHtml() {
         <strong>${esc(m.nome)}</strong>
         <span class="video-acoes">
           <button class="mini" data-edit-pos="${m.id}" aria-label="Editar posição">✎</button>
-          <button class="mini danger" data-del-pos="${m.id}" aria-label="Excluir posição">✕</button>
+          <button class="mini danger" data-del-pos="${m.id}" aria-label="Apagar posição">✕</button>
         </span>
       </div>
       ${m.detalhes ? `<p class="pos-detalhes">${nl2br(m.detalhes)}</p>` : ''}
@@ -670,6 +676,8 @@ function formPosicao(planoId, pos) {
         dados.video = null;
       }
       closeModal();
+      // Remover o vídeo: pergunta antes. Se cancelar, salva o resto e mantém o vídeo.
+      if (dados.video === null && !(await confirmar('Apagar o vídeo?', `O vídeo da posição "${nome || pos?.nome || ''}" será apagado para todos os professores.`))) delete dados.video;
       if (pos) salvar(store.update('midias', pos.id, dados), 'Posição salva');
       else salvar(store.add('midias', { planoId, tipo: 'posicao', ...dados }), 'Posição adicionada');
     };
@@ -699,13 +707,13 @@ function verFoto(f) {
     ${f.legenda ? `<p>${esc(f.legenda)}</p>` : ''}
     <p class="muted small">Enviada por ${esc(f.autor || '—')} · ${fmtQuando(f.criadoEm)}</p>
     <div class="sheet-actions">
-      <button class="btn ghost danger-text" id="del-foto">Excluir</button>
+      <button class="btn ghost danger-text" id="del-foto">Apagar</button>
       <button class="btn ghost" id="legenda-foto">Legenda</button>
       <button class="btn" data-close>Fechar</button>
     </div>`, (s) => {
     $('#del-foto', s).onclick = async () => {
       closeModal();
-      if (await confirmar('Excluir foto?', f.legenda || 'Esta foto será apagada para todos os professores.')) salvar(store.remove('midias', f.id), 'Foto excluída');
+      if (await confirmar('Apagar foto?', f.legenda || 'Esta foto será apagada para todos os professores.')) salvar(store.remove('midias', f.id), 'Foto apagada');
     };
     $('#legenda-foto', s).onclick = () => formTexto('Legenda da foto', f.legenda || '', 'Ex.: Pegada para o armlock', (legenda) => salvar(store.update('midias', f.id, { legenda })));
   });
@@ -719,7 +727,7 @@ function bindMidias(el) {
   el.querySelectorAll('[data-edit-pos]').forEach((b) => (b.onclick = () => { const m = achar(b.dataset.editPos); if (m) formPosicao(planoId, m); }));
   el.querySelectorAll('[data-del-pos]').forEach((b) => (b.onclick = async () => {
     const m = achar(b.dataset.delPos);
-    if (m && await confirmar('Excluir posição?', m.nome)) salvar(store.remove('midias', m.id), 'Posição excluída');
+    if (m && await confirmar('Apagar posição?', `${m.nome}${m.video ? ' (com o vídeo)' : ''}`)) salvar(store.remove('midias', m.id), 'Posição apagada');
   }));
   $('#input-foto', el)?.addEventListener('change', async (e) => {
     const arquivos = [...e.target.files];
@@ -900,7 +908,7 @@ function bind(rota, param) {
     const reqs = reqsDaFaixa(param);
     app.querySelectorAll('[data-edit-req]').forEach((b) => (b.onclick = () => formRequisito(reqs.find((r) => r.id === b.dataset.editReq))));
     app.querySelectorAll('[data-del-req]').forEach((b) => (b.onclick = async () => {
-      if (await confirmar('Excluir requisito?', reqs.find((r) => r.id === b.dataset.delReq)?.texto || '')) salvar(store.remove('requisitos', b.dataset.delReq));
+      if (await confirmar('Apagar requisito?', reqs.find((r) => r.id === b.dataset.delReq)?.texto || '')) salvar(store.remove('requisitos', b.dataset.delReq));
     }));
     const mover = (id, dir) => {
       const i = reqs.findIndex((r) => r.id === id);
@@ -932,8 +940,8 @@ function bind(rota, param) {
     $('#salvar-obs').onclick = () => salvar(store.update('alunos', a.id, { observacoes: $('#obs').value }), 'Observações salvas');
     $('#editar-aluno').onclick = () => formAluno(a);
     $('#excluir-aluno').onclick = async () => {
-      if (await confirmar(`Excluir ${a.nome}?`, 'Todos os dados de graduação deste aluno serão apagados.')) {
-        await salvar(store.remove('alunos', a.id), 'Aluno excluído');
+      if (await confirmar(`Apagar o aluno ${a.nome}?`, 'Todos os dados de graduação deste aluno serão apagados.')) {
+        await salvar(store.remove('alunos', a.id), 'Aluno apagado');
         location.hash = '#/alunos';
       }
     };
@@ -957,10 +965,10 @@ function bind(rota, param) {
     app.querySelectorAll('[data-add-aula]').forEach((b) => (b.onclick = () => formPlano(null, false, b.dataset.addAula, t)));
     $('#excluir-mes')?.addEventListener('click', async () => {
       const qtd = aulas(t).filter((p) => p.data?.startsWith(ym)).length;
-      if (await confirmar(`Excluir ${nomeMes(ym)} do ${nomeTurma(t)}?`, qtd ? `O tema, os resumos das semanas e os ${qtd} plano(s) de aula deste mês serão apagados.` : 'O tema e os resumos das semanas serão apagados.')) {
+      if (await confirmar(`Apagar ${nomeMes(ym)} do ${nomeTurma(t)}?`, qtd ? `O tema, os resumos das semanas e os ${qtd} plano(s) de aula deste mês serão apagados.` : 'O tema e os resumos das semanas serão apagados.')) {
         const planosDoMes = aulas(t).filter((p) => p.data?.startsWith(ym)).map((p) => p.id);
         const ids = [docDoMes(t, ym)?.id, ...planosDoMes].filter(Boolean);
-        await salvar(Promise.all(ids.map((id) => store.remove('planos', id))), 'Mês excluído');
+        await salvar(Promise.all(ids.map((id) => store.remove('planos', id))), 'Mês apagado');
         planosDoMes.forEach(apagarMidiasDoPlano);
         location.hash = `#/planos/${t}`;
       }
@@ -973,8 +981,8 @@ function bind(rota, param) {
     $('#editar-plano').onclick = () => formPlano(p);
     $('#duplicar-plano').onclick = () => formPlano({ ...p, titulo: `${p.titulo} (cópia)` }, true);
     $('#excluir-plano').onclick = async () => {
-      if (await confirmar('Excluir plano de aula?', p.titulo)) {
-        await salvar(store.remove('planos', p.id), 'Plano excluído');
+      if (await confirmar('Apagar plano de aula?', `${p.titulo || 'Sem título'}. As posições, vídeos e fotos deste plano também serão apagados.`)) {
+        await salvar(store.remove('planos', p.id), 'Plano apagado');
         apagarMidiasDoPlano(p.id);
         location.hash = `#/mes/${turmaDe(p)}/${p.data.slice(0, 7)}`;
       }
