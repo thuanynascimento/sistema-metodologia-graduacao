@@ -368,8 +368,8 @@ function telaMes(t, ym) {
   return `${header(`${nomeTurma(t)} · ${nomeMes(ym)}`, `#/planos/${t}`)}
   <main class="content">
     <section class="card">
-      <div class="card-head"><h2>Tema do mês</h2><button class="mini" id="editar-tema" aria-label="Editar tema">✎</button></div>
-      ${doc?.tema ? `<p>${nl2br(doc.tema)}</p>` : '<p class="muted">Toque no lápis para escrever o tema ou objetivo do mês (ex.: guarda fechada, quedas…).</p>'}
+      <div class="card-head"><h2>Tema do mês</h2><button class="edit-btn" data-tema aria-label="Editar tema">✎ Editar</button></div>
+      ${doc?.tema ? `<p class="tocavel" data-tema>${nl2br(doc.tema)}</p>` : '<p class="muted tocavel" data-tema>Toque aqui para escrever o tema ou objetivo do mês (ex.: guarda fechada, quedas…).</p>'}
     </section>
     ${semanasDoMes(ym).map((w) => {
       const ini = diaISO(ym, w.ini);
@@ -380,10 +380,10 @@ function telaMes(t, ym) {
       return `<section class="card semana ${atual ? 'atual' : ''}">
         <div class="card-head">
           <div><h2>Semana ${w.n}</h2><span class="muted small">${String(w.ini).padStart(2, '0')} a ${String(w.fim).padStart(2, '0')}/${mm}${atual ? ' · <b class="tag">Esta semana</b>' : ''}</span></div>
-          <button class="mini" data-resumo="${w.n}" aria-label="Editar o que foi feito na semana ${w.n}">✎</button>
+          <button class="edit-btn" data-resumo="${w.n}" aria-label="Editar o que foi feito na semana ${w.n}">✎ Editar</button>
         </div>
         <h3>O que foi feito</h3>
-        ${resumo ? `<p>${nl2br(resumo)}</p>` : `<p class="muted small">Ainda sem resumo. Toque no lápis para anotar o que foi trabalhado nesta semana.</p>`}
+        ${resumo ? `<p class="tocavel" data-resumo="${w.n}">${nl2br(resumo)}</p>` : `<p class="muted small tocavel" data-resumo="${w.n}">Ainda sem resumo. Toque aqui para anotar o que foi trabalhado nesta semana.</p>`}
         ${daSemana.length ? `<div class="list flush aulas">${daSemana.map((p) => `
           <a class="row" href="#/plano/${p.id}">
             <span class="date-chip ${p.data === hoje ? 'today' : ''}">${p.data === hoje ? 'Hoje' : `${diaSemana(p.data)} ${p.data.slice(8)}`}</span>
@@ -953,9 +953,9 @@ function bind(rota, param) {
     const t = param;
     const ym = param2;
     if (!turmaValida(t)) return;
-    $('#editar-tema').onclick = () => formTexto('Tema do mês', docDoMes(t, ym)?.tema || '', 'Ex.: Guarda fechada e raspagens', async (tema) => {
+    app.querySelectorAll('[data-tema]').forEach((b) => (b.onclick = () => formTexto('Tema do mês', docDoMes(t, ym)?.tema || '', 'Ex.: Guarda fechada e raspagens', async (tema) => {
       try { const id = await garantirDocMes(t, ym); await salvar(store.update('planos', id, { tema }), 'Tema salvo'); } catch (e) { salvar(Promise.reject(e)); }
-    });
+    })));
     app.querySelectorAll('[data-resumo]').forEach((b) => (b.onclick = () => {
       const n = b.dataset.resumo;
       formTexto(`Semana ${n}: o que foi feito`, docDoMes(t, ym)?.semanas?.[n] || '', 'Ex.: Revisamos passagem de guarda; rola específico de guarda fechada; kids treinaram quedas.', async (texto) => {

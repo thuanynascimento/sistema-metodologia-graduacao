@@ -135,9 +135,9 @@ p { margin: 0 0 8px; }
 .req-text { flex: 1; padding-top: 1px; }
 .req-actions { display: flex; gap: 4px; flex: none; }
 .mini {
-  width: 30px; height: 30px; border-radius: 9px;
+  width: 40px; height: 40px; border-radius: 11px;
   border: 1px solid var(--borda); background: var(--superficie-2);
-  color: var(--muted); font-size: .9rem; cursor: pointer;
+  color: var(--muted); font-size: 1.15rem; cursor: pointer;
 }
 .mini:disabled { opacity: .3; }
 .mini.danger { color: var(--perigo); }
@@ -348,3 +348,13 @@ input[type='date'] { min-height: 50px; }
 
 /* Confirmação antes de apagar */
 .aviso-apagar { color: var(--perigo); font-weight: 600; margin: 4px 0 0; }
+
+/* Botão Editar grande (tema do mês e semanas) e textos que abrem a edição ao tocar */
+.edit-btn {
+  flex: none; min-height: 44px; padding: 0 16px; border-radius: 999px;
+  border: 1.5px solid var(--laranja); background: rgba(242, 138, 60, .12);
+  color: var(--laranja); font: inherit; font-size: 1rem; font-weight: 700; cursor: pointer;
+}
+.edit-btn:active { background: rgba(242, 138, 60, .25); }
+.tocavel { cursor: pointer; border-radius: 10px; }
+.tocavel:active { background: var(--superficie-2); }
