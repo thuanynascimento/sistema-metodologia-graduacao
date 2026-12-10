@@ -10,7 +10,7 @@ const data = { requisitos: [], alunos: [], planos: [], acessos: [], pedidos: [] 
 const acesso = { estado: 'verificando', admin: false }; // verificando | liberado | aguardando
 let unsubAcesso = null;
 const loaded = new Set();
-const ui = { busca: '', turma: localStorage.getItem('wisebjj:turma') || 'kids1' };
+const ui = { busca: '', turma: localStorage.getItem('wisebjj:turma') || 'kids1', abas: {} };
 let param2 = null; // segundo trecho da rota (ex.: #/mes/kids1/2026-12)
 let unsubs = [];
 
@@ -272,6 +272,13 @@ const SECOES_PLANO = [
   ['observacoes', 'Observações'],
 ];
 
+// Abas dentro do plano de aula (ex.: níveis Iniciante / Avançado).
+// A primeira aba é o próprio plano (nome em nomeAba, padrão "Geral"); as outras ficam em p.abas.
+const ABA_PRINCIPAL = 'principal';
+const abasDoPlano = (p) => [{ id: ABA_PRINCIPAL, nome: p.nomeAba || 'Geral' }, ...(p.abas || [])];
+const abaAtual = (p) => (abasDoPlano(p).some((a) => a.id === ui.abas[p.id]) ? ui.abas[p.id] : ABA_PRINCIPAL);
+const conteudoAba = (p, abaId) => (abaId === ABA_PRINCIPAL ? p : (p.abas || []).find((a) => a.id === abaId) || {});
+
 // Planos de aula organizados por mês → semanas.
 // O "mês" é um documento na coleção planos com tipo 'mes' (tema do mês e resumo de cada semana).
 // Cada turma (Kids 1, Kids 2, Adulto) tem seus próprios meses e planos.
@@ -387,7 +394,7 @@ function telaMes(t, ym) {
         ${daSemana.length ? `<div class="list flush aulas">${daSemana.map((p) => `
           <a class="row" href="#/plano/${p.id}">
             <span class="date-chip ${p.data === hoje ? 'today' : ''}">${p.data === hoje ? 'Hoje' : `${diaSemana(p.data)} ${p.data.slice(8)}`}</span>
-            <div class="row-main"><strong>${esc(p.titulo)}</strong></div>
+            <div class="row-main"><strong>${esc(p.titulo)}</strong>${p.abas?.length ? `<span class="muted small">${abasDoPlano(p).map((a) => esc(a.nome)).join(' · ')}</span>` : ''}</div>
             <span class="chev">›</span>
           </a>`).join('')}</div>` : ''}
         <button class="btn ghost full" data-add-aula="${atual ? hoje : ini}">+ Plano de aula</button>
@@ -453,7 +460,12 @@ function formTexto(titulo, valor, placeholder, onSave) {
 function telaPlano(id) {
   const p = aulas().find((x) => x.id === id);
   if (!p) return `${header('Plano de aula', '#/planos')}<main class="content"><p class="muted empty">Plano não encontrado.</p></main>${tabbar('planos')}`;
-  const secoes = SECOES_PLANO.filter(([k]) => p[k]?.trim());
+  const abas = abasDoPlano(p);
+  const atual = abaAtual(p);
+  midia.aba = atual;
+  midia.nomeAba = abas.length > 1 ? abas.find((a) => a.id === atual).nome : '';
+  const c = conteudoAba(p, atual);
+  const secoes = SECOES_PLANO.filter(([k]) => c[k]?.trim());
   return `${header('Plano de aula', p.data ? `#/mes/${turmaDe(p)}/${p.data.slice(0, 7)}` : '#/planos')}
   <main class="content">
     <section class="card">
@@ -461,11 +473,16 @@ function telaPlano(id) {
       <h2 class="plano-titulo">${esc(p.titulo)}</h2>
       <p class="muted">Turma: ${nomeTurma(turmaDe(p))}</p>
     </section>
-    ${secoes.length ? secoes.map(([k, nome]) => `<section class="card"><h3>${nome}</h3><p>${nl2br(p[k])}</p></section>`).join('') : ''}
+    <nav class="abas-plano" aria-label="Abas do plano">
+      ${abas.map((a) => `<button class="aba ${a.id === atual ? 'active' : ''}" data-aba="${a.id}">${esc(a.nome)}</button>`).join('')}
+      <button class="aba nova" id="nova-aba">+ Aba</button>
+    </nav>
+    ${secoes.length ? secoes.map(([k, nome]) => `<section class="card"><h3>${nome}</h3><p>${nl2br(c[k])}</p></section>`).join('')
+      : atual !== ABA_PRINCIPAL ? '<p class="muted small center">Aba vazia. Toque em <b>Editar aba</b> para escrever o conteúdo deste nível.</p>' : ''}
     <section class="card" id="midias"></section>
     <p class="muted small center">Atualizado por ${esc(p.autor || '—')} em ${fmtQuando(p.atualizadoEm)}</p>
     <div class="row-actions">
-      <button class="btn" id="editar-plano">Editar</button>
+      ${atual === ABA_PRINCIPAL ? '<button class="btn" id="editar-plano">Editar</button>' : '<button class="btn" id="editar-aba">Editar aba</button><button class="btn ghost danger-text" id="apagar-aba">Apagar aba</button>'}
       <button class="btn ghost" id="duplicar-plano">Duplicar</button>
       <button class="btn ghost danger-text" id="excluir-plano">Apagar plano</button>
     </div>
@@ -477,7 +494,7 @@ function telaPlano(id) {
 //  - posição: {planoId, tipo:'posicao', nome, detalhes, video?: {url, original?, poster?, link?}}
 //  - foto:    {planoId, tipo:'foto', dados (JPEG reduzido), legenda}
 // Vídeos enviados do celular vão para o Cloudinary (gratuito); também aceita link do YouTube/Drive.
-const midia = { planoId: null, itens: null, erro: null, unsub: null };
+const midia = { planoId: null, itens: null, erro: null, unsub: null, aba: 'principal', nomeAba: '' };
 const videoConfigurado = () => !!(cloudinaryConfig.cloudName && cloudinaryConfig.uploadPreset);
 const LIMITE_VIDEO = 100 * 1024 * 1024; // limite do plano gratuito do Cloudinary
 
@@ -492,6 +509,8 @@ function assinarMidias(planoId) {
     renderMidias();
   });
 }
+// Mídias da primeira aba não levam abaId (assim as antigas continuam nela).
+const abaDaMidia = () => (midia.aba && midia.aba !== ABA_PRINCIPAL ? { abaId: midia.aba } : {});
 function pararMidias() {
   midia.unsub?.();
   Object.assign(midia, { planoId: null, itens: null, erro: null, unsub: null });
@@ -521,10 +540,10 @@ function midiasHtml() {
       : '<p class="muted">Não foi possível carregar. Verifique a internet.</p>'}`;
   }
   if (!midia.itens) return '<div class="card-head"><h2>Posições e vídeos</h2></div><p class="muted small">Carregando…</p>';
-  const itens = [...midia.itens].sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
+  const itens = [...midia.itens].filter((m) => (m.abaId || ABA_PRINCIPAL) === midia.aba).sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
   const posicoes = itens.filter((m) => m.tipo === 'posicao');
   const fotos = itens.filter((m) => m.tipo === 'foto');
-  return `<div class="card-head"><h2>Posições e vídeos</h2></div>
+  return `<div class="card-head"><h2>Posições e vídeos${midia.nomeAba ? ` · ${esc(midia.nomeAba)}` : ''}</h2></div>
     ${posicoes.length ? posicoes.map((m) => `<div class="posicao">
       <div class="pos-head">
         <strong>${esc(m.nome)}</strong>
@@ -547,6 +566,7 @@ function renderMidias() {
   const el = $('#midias');
   if (!el) return;
   el.innerHTML = midiasHtml();
+  midia.abaDesenhada = midia.aba;
   bindMidias(el);
 }
 
@@ -679,7 +699,7 @@ function formPosicao(planoId, pos) {
       // Remover o vídeo: pergunta antes. Se cancelar, salva o resto e mantém o vídeo.
       if (dados.video === null && !(await confirmar('Apagar o vídeo?', `O vídeo da posição "${nome || pos?.nome || ''}" será apagado para todos os professores.`))) delete dados.video;
       if (pos) salvar(store.update('midias', pos.id, dados), 'Posição salva');
-      else salvar(store.add('midias', { planoId, tipo: 'posicao', ...dados }), 'Posição adicionada');
+      else salvar(store.add('midias', { planoId, tipo: 'posicao', ...abaDaMidia(), ...dados }), 'Posição adicionada');
     };
   });
 }
@@ -736,7 +756,7 @@ function bindMidias(el) {
       toast(arquivos.length > 1 ? `Enviando foto ${i + 1} de ${arquivos.length}…` : 'Enviando foto…');
       try {
         const dados = await comprimirFoto(arq);
-        await store.add('midias', { planoId, tipo: 'foto', dados, legenda: '' });
+        await store.add('midias', { planoId, tipo: 'foto', ...abaDaMidia(), dados, legenda: '' });
       } catch (err) {
         console.error(err);
         toast(err?.code === 'permission-denied' ? 'Sem permissão para salvar fotos ainda.' : 'Não foi possível enviar esta foto.');
@@ -810,6 +830,7 @@ function formPlano(plano, copia, dataPadrao, turmaPadrao) {
         <label>Data<input type="date" name="data" required value="${esc(copia ? hojeISO() : p.data)}"></label>
         <label>Turma<select name="turmaId">${TURMAS.map((t) => `<option value="${t.id}" ${t.id === turmaAtual ? 'selected' : ''}>${t.nome}</option>`).join('')}</select></label>
       </div>
+      ${p.abas?.length ? `<label>Nome desta aba<input name="nomeAba" value="${esc(p.nomeAba || 'Geral')}" placeholder="Ex.: Iniciantes"></label>` : ''}
       ${SECOES_PLANO.map(([k, nome]) => `<label>${nome}<textarea name="${k}" rows="3">${esc(p[k])}</textarea></label>`).join('')}
       <div class="sheet-actions">
         <button type="button" class="btn ghost" data-close>Cancelar</button>
@@ -820,6 +841,8 @@ function formPlano(plano, copia, dataPadrao, turmaPadrao) {
       e.preventDefault();
       const f = Object.fromEntries(new FormData(e.target));
       f.turma = nomeTurma(f.turmaId);
+      if ('nomeAba' in f) f.nomeAba = f.nomeAba.trim() || 'Geral';
+      if (copia && plano?.abas?.length) f.abas = plano.abas;
       closeModal();
       if (plano && !copia) {
         await salvar(store.update('planos', plano.id, f), 'Plano salvo');
@@ -830,6 +853,58 @@ function formPlano(plano, copia, dataPadrao, turmaPadrao) {
           location.hash = `#/plano/${id}`;
         } catch (err) { salvar(Promise.reject(err)); }
       }
+    };
+  });
+}
+
+function formAba(p, aba) {
+  openModal(`
+    <h2>Editar aba</h2>
+    <form id="f-aba" class="form">
+      <label>Nome da aba<input name="nome" required value="${esc(aba.nome)}" placeholder="Ex.: Avançados"></label>
+      ${SECOES_PLANO.map(([k, nome]) => `<label>${nome}<textarea name="${k}" rows="3">${esc(aba[k])}</textarea></label>`).join('')}
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button class="btn" type="submit">Salvar</button>
+      </div>
+    </form>`, (s) => {
+    $('#f-aba', s).onsubmit = (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      f.nome = f.nome.trim() || aba.nome;
+      closeModal();
+      const atual = aulas().find((x) => x.id === p.id) || p;
+      const abas = (atual.abas || []).map((a) => (a.id === aba.id ? { ...a, ...f } : a));
+      salvar(store.update('planos', p.id, { abas }), 'Aba salva');
+    };
+  });
+}
+
+function formNovaAba(p) {
+  const atual = abaAtual(p);
+  openModal(`
+    <h2>Nova aba</h2>
+    <p class="muted small">Use abas para separar os níveis dentro deste plano (ex.: Iniciantes, Avançados).</p>
+    <form id="f-nova-aba" class="form">
+      <label>Nome da aba<input name="nome" required placeholder="Ex.: Avançados" autocomplete="off"></label>
+      ${!p.abas?.length ? `<label>Nome da aba que já existe<input name="nomeAba" value="${esc(p.nomeAba || 'Geral')}" placeholder="Ex.: Iniciantes"></label>` : ''}
+      <label class="check"><input type="checkbox" name="copiar"> Começar com o texto da aba "${esc(abasDoPlano(p).find((a) => a.id === atual).nome)}"</label>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button class="btn" type="submit">Criar aba</button>
+      </div>
+    </form>`, (s) => {
+    $('#f-nova-aba', s).onsubmit = (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      const id = 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const nova = { id, nome: f.nome.trim() || 'Nova aba' };
+      if (f.copiar) { const c = conteudoAba(p, atual); SECOES_PLANO.forEach(([k]) => { if (c[k]) nova[k] = c[k]; }); }
+      const patch = { abas: [...(p.abas || []), nova] };
+      if ('nomeAba' in f) patch.nomeAba = f.nomeAba.trim() || 'Geral';
+      closeModal();
+      ui.abas[p.id] = id;
+      salvar(store.update('planos', p.id, patch), 'Aba criada');
     };
   });
 }
@@ -978,7 +1053,24 @@ function bind(rota, param) {
   if (rota === 'plano') {
     const p = aulas().find((x) => x.id === param);
     if (!p) return;
-    $('#editar-plano').onclick = () => formPlano(p);
+    $('#editar-plano')?.addEventListener('click', () => formPlano(p));
+    app.querySelectorAll('[data-aba]').forEach((b) => (b.onclick = () => {
+      if (b.dataset.aba === abaAtual(p)) return;
+      ui.abas[p.id] = b.dataset.aba;
+      render();
+    }));
+    $('#nova-aba').onclick = () => formNovaAba(p);
+    const aba = (p.abas || []).find((a) => a.id === abaAtual(p));
+    $('#editar-aba')?.addEventListener('click', () => formAba(p, aba));
+    $('#apagar-aba')?.addEventListener('click', async () => {
+      if (!(await confirmar(`Apagar a aba "${aba.nome}"?`, 'O conteúdo, as posições, os vídeos e as fotos desta aba serão apagados. As outras abas continuam.'))) return;
+      ui.abas[p.id] = ABA_PRINCIPAL;
+      await salvar(store.update('planos', p.id, { abas: (p.abas || []).filter((a) => a.id !== aba.id) }), 'Aba apagada');
+      try {
+        const itens = await store.listWhere('midias', 'planoId', p.id);
+        await Promise.all(itens.filter((m) => m.abaId === aba.id).map((m) => store.remove('midias', m.id)));
+      } catch (e) { console.error(e); }
+    });
     $('#duplicar-plano').onclick = () => formPlano({ ...p, titulo: `${p.titulo} (cópia)` }, true);
     $('#excluir-plano').onclick = async () => {
       if (await confirmar('Apagar plano de aula?', `${p.titulo || 'Sem título'}. As posições, vídeos e fotos deste plano também serão apagados.`)) {
@@ -1159,7 +1251,8 @@ function render() {
   }
   if (rota === 'acessos') { $('#menu')?.addEventListener('click', menuConta); if (acesso.admin) bindAcessos(); } else bind(rota, param);
   if (rota === 'plano' && $('#midias')) {
-    if (midiasVivo) $('#midias').replaceWith(midiasVivo);
+    // Reaproveita só se for a mesma aba; trocou de aba → desenha as mídias da aba nova.
+    if (midiasVivo && midia.abaDesenhada === midia.aba) $('#midias').replaceWith(midiasVivo);
     else { assinarMidias(param); renderMidias(); }
   }
 }

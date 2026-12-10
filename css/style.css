@@ -193,6 +193,7 @@ input, select, textarea {
   width: 100%; font: inherit; color: var(--texto);
   background: var(--superficie-2); border: 1px solid var(--borda);
   border-radius: 14px; padding: 13px 14px; outline: none;
+  font-size: 16px; /* 16px ou mais: o iPhone não dá zoom na tela ao tocar no campo */
 }
 textarea { resize: vertical; min-height: 48px; }
 input:focus, select:focus, textarea:focus { border-color: var(--laranja); box-shadow: 0 0 0 3px rgba(242, 138, 60, .25); }
@@ -358,3 +359,18 @@ input[type='date'] { min-height: 50px; }
 .edit-btn:active { background: rgba(242, 138, 60, .25); }
 .tocavel { cursor: pointer; border-radius: 10px; }
 .tocavel:active { background: var(--superficie-2); }
+
+/* Abas dentro do plano de aula (níveis) */
+.abas-plano {
+  display: flex; gap: 6px; padding: 4px; margin-bottom: 14px; overflow-x: auto;
+  background: var(--superficie); border: 1px solid var(--borda); border-radius: 99px;
+  scrollbar-width: none;
+}
+.abas-plano::-webkit-scrollbar { display: none; }
+.abas-plano .aba {
+  flex: none; min-height: 42px; padding: 0 18px; border-radius: 99px; border: 0;
+  background: transparent; color: var(--muted); font: inherit; font-weight: 700; font-size: .95rem;
+  white-space: nowrap; cursor: pointer;
+}
+.abas-plano .aba.active { background: var(--laranja); color: #1b1006; }
+.abas-plano .aba.nova { color: var(--laranja); border: 1.5px dashed rgba(242, 138, 60, .6); }
