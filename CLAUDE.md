@@ -29,7 +29,7 @@ App de celular **interno e gratuito** para os professores de uma academia de jiu
 - **Acesso:** a administradora é definida só nas regras. Quem cria conta e não está liberado vê "Aguardando liberação", e o pedido vai para `pedidos`. A administradora aprova em **⋯ → Gerenciar acessos** (ou pelo aviso laranja na aba Faixas), pode liberar um e-mail antes ou remover alguém.
 - **Planos de aula por turma e mês:** abas **Kids 1 | Kids 2 | Adulto** no topo (#/planos/<turma>; o app lembra a última turma escolhida). Cada turma tem seus próprios meses. Cada mês (#/mes/<turma>/AAAA-MM) tem o tema do mês e as semanas **só de segunda a sexta** (pedido da dona: sábado e domingo não contam; ex.: semana 3 de dez/2026 = 14 a 18). Planos marcados no fim de semana aparecem na semana anterior. O resumo fica em `semanas.<chave>`, onde chave = número da semana de segunda a domingo (como antes, para não perder resumos). Cada semana tem o resumo "O que foi feito" e os planos de aula daquela semana (pela data).
 - **Posições, vídeos e fotos no plano de aula:** área "Posições e vídeos" em cada plano. Posição = {nome, detalhes, botão **▶ Ver vídeo**}. A dona quer **o próprio vídeo (gravado ou da galeria)** e **escolheu o Cloudinary gratuito** (não quis cadastrar cartão no Firebase Blaze). Upload *unsigned* direto do celular (`js/cloudinary-config.js`: cloudName + uploadPreset; vazio = só link), limite de 100 MB; a reprodução usa MP4 `q_auto,vc_auto` com o original como reserva. Também aceita link do YouTube/Drive. Fotos: reduzidas no aparelho, salvas no Firestore. Excluir no app não apaga o arquivo do Cloudinary.
-- Ao mudar arquivos do app, aumente a versão de `CACHE` em `sw.js` (hoje `wisebjj-v12`).
+- Ao mudar arquivos do app, aumente a versão de `CACHE` em `sw.js` (hoje `wisebjj-v13`).
 - `GUIA.md`: passo a passo para a dona (Firebase, Pages, instalar, liberar pessoas).
 
 ## Histórico
@@ -45,5 +45,6 @@ App de celular **interno e gratuito** para os professores de uma academia de jiu
 8. Botões "✎ Editar" grandes no tema do mês e nas semanas; tocar no texto também abre a edição. Botões pequenos (✎ ✕) aumentados para 40px.
 9. Abas dentro do plano de aula para separar níveis (+ Aba, Editar aba, Apagar aba; posições e fotos por aba). Campos com fonte 16px para o iPhone não dar zoom ao tocar.
 10. Semanas contadas só de segunda a sexta.
+11. Plano de aula reorganizado: tocar em cada parte (cabeçalho, aquecimento, técnica...) abre só aquela parte para editar; partes vazias viram botões "+ Aquecimento" etc. Novo plano pede só título, data e turma. Janelas não abrem o teclado sozinhas (sem foco automático) e a tela de trás não rola junto.
 
 Próximo passo da dona: criar a conta de administradora no app, instalar no celular, compartilhar o link e aprovar o outro professor.

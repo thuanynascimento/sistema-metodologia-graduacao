@@ -65,10 +65,12 @@ function openModal(html, onMount) {
   modalRoot.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeModal));
   requestAnimationFrame(() => backdrop.classList.add('open'));
   onMount?.($('.sheet', modalRoot));
-  $('input, textarea, select', modalRoot)?.focus({ preventScroll: true });
+  // Sem foco automático: o teclado só abre quando a pessoa tocar no campo.
+  document.body.classList.add('modal-aberto');
 }
 function closeModal() {
   modalRoot.innerHTML = '';
+  document.body.classList.remove('modal-aberto');
 }
 // Pergunta antes de apagar: "Tem certeza?" com os botões Cancelar e Sim, apagar.
 function confirmar(titulo, texto, botao = 'Sim, apagar') {
@@ -485,11 +487,15 @@ function telaPlano(id) {
   midia.aba = atual;
   midia.nomeAba = abas.length > 1 ? abas.find((a) => a.id === atual).nome : '';
   const c = conteudoAba(p, atual);
-  const secoes = SECOES_PLANO.filter(([k]) => c[k]?.trim());
+  const cheias = SECOES_PLANO.filter(([k]) => c[k]?.trim());
+  const vazias = SECOES_PLANO.filter(([k]) => !c[k]?.trim());
   return `${header('Plano de aula', p.data ? `#/mes/${turmaDe(p)}/${p.data.slice(0, 7)}` : '#/planos')}
   <main class="content">
-    <section class="card">
-      <span class="date-chip">${diaSemana(p.data)} · ${fmtData(p.data)}</span>
+    <section class="card tocavel-card" id="cabecalho-plano">
+      <div class="card-head">
+        <span class="date-chip">${diaSemana(p.data)} · ${fmtData(p.data)}</span>
+        <span class="edit-btn" aria-hidden="true">✎ Editar</span>
+      </div>
       <h2 class="plano-titulo">${esc(p.titulo)}</h2>
       <p class="muted">Turma: ${nomeTurma(turmaDe(p))}</p>
     </section>
@@ -497,12 +503,16 @@ function telaPlano(id) {
       ${abas.map((a) => `<button class="aba ${a.id === atual ? 'active' : ''}" data-aba="${a.id}">${esc(a.nome)}</button>`).join('')}
       <button class="aba nova" id="nova-aba">+ Aba</button>
     </nav>
-    ${secoes.length ? secoes.map(([k, nome]) => `<section class="card"><h3>${nome}</h3><p>${nl2br(c[k])}</p></section>`).join('')
-      : atual !== ABA_PRINCIPAL ? '<p class="muted small center">Aba vazia. Toque em <b>Editar aba</b> para escrever o conteúdo deste nível.</p>' : ''}
+    ${cheias.map(([k, nome]) => `<section class="card tocavel-card" data-secao="${k}">
+      <div class="card-head"><h3>${nome}</h3><span class="edit-btn" aria-hidden="true">✎ Editar</span></div>
+      <p>${nl2br(c[k])}</p>
+    </section>`).join('')}
+    ${vazias.length ? `<div class="secoes-vazias">${vazias.map(([k, nome]) => `<button class="secao-vazia" data-secao="${k}">+ ${nome}</button>`).join('')}</div>` : ''}
     <section class="card" id="midias"></section>
     <p class="muted small center">Atualizado por ${esc(p.autor || '—')} em ${fmtQuando(p.atualizadoEm)}</p>
     <div class="row-actions">
-      ${atual === ABA_PRINCIPAL ? '<button class="btn" id="editar-plano">Editar</button>' : '<button class="btn" id="editar-aba">Editar aba</button><button class="btn ghost danger-text" id="apagar-aba">Apagar aba</button>'}
+      ${abas.length > 1 ? '<button class="btn ghost" id="renomear-aba">Renomear aba</button>' : ''}
+      ${atual !== ABA_PRINCIPAL ? '<button class="btn ghost danger-text" id="apagar-aba">Apagar aba</button>' : ''}
       <button class="btn ghost" id="duplicar-plano">Duplicar</button>
       <button class="btn ghost danger-text" id="excluir-plano">Apagar plano</button>
     </div>
@@ -850,8 +860,6 @@ function formPlano(plano, copia, dataPadrao, turmaPadrao) {
         <label>Data<input type="date" name="data" required value="${esc(copia ? hojeISO() : p.data)}"></label>
         <label>Turma<select name="turmaId">${TURMAS.map((t) => `<option value="${t.id}" ${t.id === turmaAtual ? 'selected' : ''}>${t.nome}</option>`).join('')}</select></label>
       </div>
-      ${p.abas?.length ? `<label>Nome desta aba<input name="nomeAba" value="${esc(p.nomeAba || 'Geral')}" placeholder="Ex.: Iniciantes"></label>` : ''}
-      ${SECOES_PLANO.map(([k, nome]) => `<label>${nome}<textarea name="${k}" rows="3">${esc(p[k])}</textarea></label>`).join('')}
       <div class="sheet-actions">
         <button type="button" class="btn ghost" data-close>Cancelar</button>
         <button class="btn" type="submit">Salvar</button>
@@ -861,15 +869,18 @@ function formPlano(plano, copia, dataPadrao, turmaPadrao) {
       e.preventDefault();
       const f = Object.fromEntries(new FormData(e.target));
       f.turma = nomeTurma(f.turmaId);
-      if ('nomeAba' in f) f.nomeAba = f.nomeAba.trim() || 'Geral';
-      if (copia && plano?.abas?.length) f.abas = plano.abas;
+      if (copia && plano) {
+        // Duplicar: leva junto o texto de todas as partes e as abas.
+        SECOES_PLANO.forEach(([k]) => { if (plano[k]) f[k] = plano[k]; });
+        if (plano.abas?.length) { f.abas = plano.abas; f.nomeAba = plano.nomeAba || 'Geral'; }
+      }
       closeModal();
       if (plano && !copia) {
         await salvar(store.update('planos', plano.id, f), 'Plano salvo');
       } else {
         try {
           const id = await store.add('planos', f);
-          toast('Plano criado. Adicione as posições e os vídeos abaixo.');
+          toast('Plano criado. Toque em cada parte para escrever.');
           location.hash = `#/plano/${id}`;
         } catch (err) { salvar(Promise.reject(err)); }
       }
@@ -877,12 +888,12 @@ function formPlano(plano, copia, dataPadrao, turmaPadrao) {
   });
 }
 
-function formAba(p, aba) {
+function formRenomearAba(p, abaId) {
+  const nomeAtual = abasDoPlano(p).find((a) => a.id === abaId)?.nome || '';
   openModal(`
-    <h2>Editar aba</h2>
+    <h2>Renomear aba</h2>
     <form id="f-aba" class="form">
-      <label>Nome da aba<input name="nome" required value="${esc(aba.nome)}" placeholder="Ex.: Avançados"></label>
-      ${SECOES_PLANO.map(([k, nome]) => `<label>${nome}<textarea name="${k}" rows="3">${esc(aba[k])}</textarea></label>`).join('')}
+      <label>Nome da aba<input name="nome" required value="${esc(nomeAtual)}" placeholder="Ex.: Avançados" autocomplete="off"></label>
       <div class="sheet-actions">
         <button type="button" class="btn ghost" data-close>Cancelar</button>
         <button class="btn" type="submit">Salvar</button>
@@ -890,13 +901,24 @@ function formAba(p, aba) {
     </form>`, (s) => {
     $('#f-aba', s).onsubmit = (e) => {
       e.preventDefault();
-      const f = Object.fromEntries(new FormData(e.target));
-      f.nome = f.nome.trim() || aba.nome;
+      const nome = new FormData(e.target).get('nome').trim() || nomeAtual;
       closeModal();
       const atual = aulas().find((x) => x.id === p.id) || p;
-      const abas = (atual.abas || []).map((a) => (a.id === aba.id ? { ...a, ...f } : a));
-      salvar(store.update('planos', p.id, { abas }), 'Aba salva');
+      if (abaId === ABA_PRINCIPAL) salvar(store.update('planos', p.id, { nomeAba: nome }), 'Aba renomeada');
+      else salvar(store.update('planos', p.id, { abas: (atual.abas || []).map((a) => (a.id === abaId ? { ...a, nome } : a)) }), 'Aba renomeada');
     };
+  });
+}
+
+// Edita uma parte do plano (aquecimento, técnica...) na aba aberta.
+function editarSecao(p, abaId, k) {
+  const nome = SECOES_PLANO.find(([x]) => x === k)[1];
+  const c = conteudoAba(p, abaId);
+  formTexto(nome, c[k] || '', `Escreva aqui: ${nome}`, (texto) => {
+    const atual = aulas().find((x) => x.id === p.id) || p;
+    if (abaId === ABA_PRINCIPAL) return salvar(store.update('planos', p.id, { [k]: texto }), 'Salvo');
+    const abas = (atual.abas || []).map((a) => (a.id === abaId ? { ...a, [k]: texto } : a));
+    salvar(store.update('planos', p.id, { abas }), 'Salvo');
   });
 }
 
@@ -1073,7 +1095,9 @@ function bind(rota, param) {
   if (rota === 'plano') {
     const p = aulas().find((x) => x.id === param);
     if (!p) return;
-    $('#editar-plano')?.addEventListener('click', () => formPlano(p));
+    $('#cabecalho-plano').onclick = () => formPlano(p);
+    app.querySelectorAll('[data-secao]').forEach((el) => (el.onclick = () => editarSecao(p, abaAtual(p), el.dataset.secao)));
+    $('#renomear-aba')?.addEventListener('click', () => formRenomearAba(p, abaAtual(p)));
     app.querySelectorAll('[data-aba]').forEach((b) => (b.onclick = () => {
       if (b.dataset.aba === abaAtual(p)) return;
       ui.abas[p.id] = b.dataset.aba;
@@ -1081,7 +1105,6 @@ function bind(rota, param) {
     }));
     $('#nova-aba').onclick = () => formNovaAba(p);
     const aba = (p.abas || []).find((a) => a.id === abaAtual(p));
-    $('#editar-aba')?.addEventListener('click', () => formAba(p, aba));
     $('#apagar-aba')?.addEventListener('click', async () => {
       if (!(await confirmar(`Apagar a aba "${aba.nome}"?`, 'O conteúdo, as posições, os vídeos e as fotos desta aba serão apagados. As outras abas continuam.'))) return;
       ui.abas[p.id] = ABA_PRINCIPAL;
