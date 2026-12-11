@@ -311,16 +311,34 @@ function nomeMes(ym) {
   return `${n[0].toUpperCase()}${n.slice(1)} de ${y}`;
 }
 // Semanas do mês de segunda a domingo (a primeira e a última podem ser mais curtas).
+// Semanas de aula: só de segunda a sexta (sábado e domingo não contam).
+// - ini/fim: dias úteis mostrados (ex.: 14 a 18).
+// - de/ate: faixa usada para achar os planos (inclui o fim de semana, para nenhum plano sumir).
+// - chave: número da semana de segunda a domingo, onde o resumo "O que foi feito" fica guardado
+//   (o mesmo de antes, para os resumos já escritos continuarem no lugar).
 function semanasDoMes(ym) {
   const [y, m] = ym.split('-').map(Number);
   const ultimo = new Date(y, m, 0).getDate();
-  const semanas = [];
+  const blocos = [];
   let ini = 1;
   for (let d = 1; d <= ultimo; d++) {
     if (d === ultimo || new Date(y, m - 1, d).getDay() === 0) {
-      semanas.push({ n: semanas.length + 1, ini, fim: d });
+      blocos.push({ chave: blocos.length + 1, de: ini, ate: d });
       ini = d + 1;
     }
+  }
+  const util = (d) => { const w = new Date(y, m - 1, d).getDay(); return w >= 1 && w <= 5; };
+  const semanas = [];
+  for (const b of blocos) {
+    const dias = [];
+    for (let d = b.de; d <= b.ate; d++) if (util(d)) dias.push(d);
+    if (!dias.length) {
+      // Bloco só de fim de semana (início ou fim do mês): junta à semana vizinha.
+      // (no início do mês, a primeira semana útil já começa a procurar no dia 1).
+      if (semanas.length) semanas.at(-1).ate = b.ate;
+      continue;
+    }
+    semanas.push({ n: semanas.length + 1, ini: dias[0], fim: dias.at(-1), de: semanas.length ? b.de : 1, ate: b.ate, chave: b.chave });
   }
   return semanas;
 }
@@ -380,17 +398,19 @@ function telaMes(t, ym) {
     </section>
     ${semanasDoMes(ym).map((w) => {
       const ini = diaISO(ym, w.ini);
-      const fim = diaISO(ym, w.fim);
-      const daSemana = doMes.filter((p) => p.data >= ini && p.data <= fim);
-      const resumo = doc?.semanas?.[w.n] || '';
-      const atual = hoje >= ini && hoje <= fim;
+      const de = diaISO(ym, w.de);
+      const ate = diaISO(ym, w.ate);
+      const daSemana = doMes.filter((p) => p.data >= de && p.data <= ate);
+      // Resumo antigo de um início de mês que caía só no fim de semana aparece na 1ª semana.
+      const resumo = doc?.semanas?.[w.chave] || (w.n === 1 && w.chave > 1 && doc?.semanas?.[1]) || '';
+      const atual = hoje >= de && hoje <= ate;
       return `<section class="card semana ${atual ? 'atual' : ''}">
         <div class="card-head">
-          <div><h2>Semana ${w.n}</h2><span class="muted small">${String(w.ini).padStart(2, '0')} a ${String(w.fim).padStart(2, '0')}/${mm}${atual ? ' · <b class="tag">Esta semana</b>' : ''}</span></div>
-          <button class="edit-btn" data-resumo="${w.n}" aria-label="Editar o que foi feito na semana ${w.n}">✎ Editar</button>
+          <div><h2>Semana ${w.n}</h2><span class="muted small">${w.ini === w.fim ? '' : `${String(w.ini).padStart(2, '0')} a `}${String(w.fim).padStart(2, '0')}/${mm}${atual ? ' · <b class="tag">Esta semana</b>' : ''}</span></div>
+          <button class="edit-btn" data-resumo="${w.chave}" data-num="${w.n}" aria-label="Editar o que foi feito na semana ${w.n}">✎ Editar</button>
         </div>
         <h3>O que foi feito</h3>
-        ${resumo ? `<p class="tocavel" data-resumo="${w.n}">${nl2br(resumo)}</p>` : `<p class="muted small tocavel" data-resumo="${w.n}">Ainda sem resumo. Toque aqui para anotar o que foi trabalhado nesta semana.</p>`}
+        ${resumo ? `<p class="tocavel" data-resumo="${w.chave}" data-num="${w.n}">${nl2br(resumo)}</p>` : `<p class="muted small tocavel" data-resumo="${w.chave}" data-num="${w.n}">Ainda sem resumo. Toque aqui para anotar o que foi trabalhado nesta semana.</p>`}
         ${daSemana.length ? `<div class="list flush aulas">${daSemana.map((p) => `
           <a class="row" href="#/plano/${p.id}">
             <span class="date-chip ${p.data === hoje ? 'today' : ''}">${p.data === hoje ? 'Hoje' : `${diaSemana(p.data)} ${p.data.slice(8)}`}</span>
@@ -1033,7 +1053,7 @@ function bind(rota, param) {
     })));
     app.querySelectorAll('[data-resumo]').forEach((b) => (b.onclick = () => {
       const n = b.dataset.resumo;
-      formTexto(`Semana ${n}: o que foi feito`, docDoMes(t, ym)?.semanas?.[n] || '', 'Ex.: Revisamos passagem de guarda; rola específico de guarda fechada; kids treinaram quedas.', async (texto) => {
+      formTexto(`Semana ${b.dataset.num}: o que foi feito`, docDoMes(t, ym)?.semanas?.[n] || '', 'Ex.: Revisamos passagem de guarda; rola específico de guarda fechada; kids treinaram quedas.', async (texto) => {
         try { const id = await garantirDocMes(t, ym); await salvar(store.update('planos', id, { [`semanas.${n}`]: texto }), 'Semana salva'); } catch (e) { salvar(Promise.reject(e)); }
       });
     }));
