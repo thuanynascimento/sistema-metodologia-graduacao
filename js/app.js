@@ -487,8 +487,6 @@ function telaPlano(id) {
   midia.aba = atual;
   midia.nomeAba = abas.length > 1 ? abas.find((a) => a.id === atual).nome : '';
   const c = conteudoAba(p, atual);
-  const cheias = SECOES_PLANO.filter(([k]) => c[k]?.trim());
-  const vazias = SECOES_PLANO.filter(([k]) => !c[k]?.trim());
   return `${header('Plano de aula', p.data ? `#/mes/${turmaDe(p)}/${p.data.slice(0, 7)}` : '#/planos')}
   <main class="content">
     <section class="card tocavel-card" id="cabecalho-plano">
@@ -503,11 +501,10 @@ function telaPlano(id) {
       ${abas.map((a) => `<button class="aba ${a.id === atual ? 'active' : ''}" data-aba="${a.id}">${esc(a.nome)}</button>`).join('')}
       <button class="aba nova" id="nova-aba">+ Aba</button>
     </nav>
-    ${cheias.map(([k, nome]) => `<section class="card tocavel-card" data-secao="${k}">
-      <div class="card-head"><h3>${nome}</h3><span class="edit-btn" aria-hidden="true">✎ Editar</span></div>
-      <p>${nl2br(c[k])}</p>
+    ${SECOES_PLANO.map(([k, nome]) => `<section class="card secao-card">
+      <div class="card-head"><h3><label for="sec-${k}">${nome}</label></h3><span class="salvo-status" id="st-${k}"></span></div>
+      <textarea class="secao-texto" id="sec-${k}" rows="1" data-plano-id="${p.id}" data-aba="${atual}" data-secao="${k}" placeholder="Toque aqui para escrever…">${esc(c[k] || '')}</textarea>
     </section>`).join('')}
-    ${vazias.length ? `<div class="secoes-vazias">${vazias.map(([k, nome]) => `<button class="secao-vazia" data-secao="${k}">+ ${nome}</button>`).join('')}</div>` : ''}
     <section class="card" id="midias"></section>
     <p class="muted small center">Atualizado por ${esc(p.autor || '—')} em ${fmtQuando(p.atualizadoEm)}</p>
     <div class="row-actions">
@@ -910,16 +907,70 @@ function formRenomearAba(p, abaId) {
   });
 }
 
-// Edita uma parte do plano (aquecimento, técnica...) na aba aberta.
-function editarSecao(p, abaId, k) {
-  const nome = SECOES_PLANO.find(([x]) => x === k)[1];
-  const c = conteudoAba(p, abaId);
-  formTexto(nome, c[k] || '', `Escreva aqui: ${nome}`, (texto) => {
-    const atual = aulas().find((x) => x.id === p.id) || p;
-    if (abaId === ABA_PRINCIPAL) return salvar(store.update('planos', p.id, { [k]: texto }), 'Salvo');
-    const abas = (atual.abas || []).map((a) => (a.id === abaId ? { ...a, [k]: texto } : a));
-    salvar(store.update('planos', p.id, { abas }), 'Salvo');
+// ---------- edição direta no plano de aula ----------
+// Cada parte do plano é um campo sempre aberto: tocou, digita. Salva sozinho (1 s depois de parar
+// de digitar e ao sair do campo). Enquanto alguém digita, a tela não é redesenhada.
+const edicao = { timers: {}, renderPendente: false, saindo: false, timerSaida: null, dedoNaTela: false, renderAposToque: false };
+// Se a tela fosse redesenhada no meio de um toque (ex.: ao salvar quando o campo perde o foco),
+// o botão tocado sumiria e o toque se perderia. Então espera o dedo sair da tela.
+document.addEventListener('pointerdown', () => { edicao.dedoNaTela = true; }, true);
+const soltou = () => {
+  edicao.dedoNaTela = false;
+  if (edicao.renderAposToque) { edicao.renderAposToque = false; setTimeout(render, 0); }
+};
+document.addEventListener('pointerup', soltou, true);
+document.addEventListener('pointercancel', soltou, true);
+function crescer(ta) { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight}px`; }
+function statusSecao(ta, txt) { const el = document.getElementById(`st-${ta.dataset.secao}`); if (el) el.textContent = txt; }
+async function salvarSecao(ta) {
+  clearTimeout(edicao.timers[ta.id]);
+  const { planoId, aba, secao } = ta.dataset;
+  const p = aulas().find((x) => x.id === planoId);
+  if (!p) return;
+  const texto = ta.value;
+  if ((conteudoAba(p, aba)[secao] || '') === texto) return;
+  statusSecao(ta, 'Salvando…');
+  const patch = aba === ABA_PRINCIPAL
+    ? { [secao]: texto }
+    : { abas: (p.abas || []).map((a) => (a.id === aba ? { ...a, [secao]: texto } : a)) };
+  try {
+    await store.update('planos', planoId, patch);
+    statusSecao(ta, 'Salvo ✓');
+  } catch (e) {
+    statusSecao(ta, '');
+    salvar(Promise.reject(e));
+  }
+}
+function bindSecoes() {
+  app.querySelectorAll('.secao-texto').forEach((ta) => {
+    crescer(ta);
+    ta.addEventListener('input', () => {
+      crescer(ta);
+      statusSecao(ta, '');
+      clearTimeout(edicao.timers[ta.id]);
+      edicao.timers[ta.id] = setTimeout(() => salvarSecao(ta), 1000);
+    });
+    ta.addEventListener('blur', () => {
+      // No celular o foco muda antes do toque terminar: espera um pouco antes de redesenhar,
+      // para o campo ou botão tocado não sumir no meio do toque.
+      edicao.saindo = true;
+      clearTimeout(edicao.timerSaida);
+      edicao.timerSaida = setTimeout(() => {
+        edicao.saindo = false;
+        if (edicao.renderPendente) { edicao.renderPendente = false; render(); }
+      }, 450);
+      salvarSecao(ta);
+    });
   });
+}
+// App indo para segundo plano (trocou de app, bloqueou a tela): salva o que estiver digitado.
+document.addEventListener('visibilitychange', () => {
+  const ativo = document.activeElement;
+  if (document.hidden && ativo?.classList?.contains('secao-texto')) salvarSecao(ativo);
+});
+function sairDaEdicao() {
+  const ativo = document.activeElement;
+  if (ativo?.classList?.contains('secao-texto')) { salvarSecao(ativo); ativo.blur(); }
 }
 
 function formNovaAba(p) {
@@ -1096,10 +1147,12 @@ function bind(rota, param) {
     const p = aulas().find((x) => x.id === param);
     if (!p) return;
     $('#cabecalho-plano').onclick = () => formPlano(p);
-    app.querySelectorAll('[data-secao]').forEach((el) => (el.onclick = () => editarSecao(p, abaAtual(p), el.dataset.secao)));
+    bindSecoes();
     $('#renomear-aba')?.addEventListener('click', () => formRenomearAba(p, abaAtual(p)));
     app.querySelectorAll('[data-aba]').forEach((b) => (b.onclick = () => {
       if (b.dataset.aba === abaAtual(p)) return;
+      sairDaEdicao();
+      edicao.saindo = false;
       ui.abas[p.id] = b.dataset.aba;
       render();
     }));
@@ -1261,6 +1314,12 @@ function render() {
   param2 = p2 || null;
   // Endereço antigo #/mes/AAAA-MM (sem turma): abre na turma escolhida por último.
   if (rota === 'mes' && /^\d{4}-\d{2}$/.test(param || '')) { location.replace(`#/mes/${ui.turma}/${param}`); return; }
+  if (rota === 'plano' && edicao.dedoNaTela) { edicao.renderAposToque = true; return; }
+  // Digitando no plano: não redesenha agora (o teclado fecharia); redesenha quando sair do campo.
+  if (rota === 'plano' && (edicao.saindo || (document.activeElement?.classList?.contains('secao-texto') && app.contains(document.activeElement)))) {
+    edicao.renderPendente = true;
+    return;
+  }
   // Preserva o que estiver sendo digitado quando chegam dados novos do outro professor.
   const keep = {};
   app.querySelectorAll('[data-keep]').forEach((el) => (keep[el.id] = el.value));
@@ -1302,6 +1361,7 @@ function render() {
 
 let ultimaRota = '';
 window.addEventListener('hashchange', () => {
+  sairDaEdicao(); // salva o que estava sendo digitado no plano antes de trocar de tela
   closeModal();
   render();
   const r = location.hash;

@@ -392,3 +392,16 @@ body.modal-aberto { overflow: hidden; }
   background: transparent; color: var(--laranja); font: inherit; font-weight: 700; font-size: .95rem; cursor: pointer;
 }
 .secao-vazia:active { background: var(--superficie-2); }
+
+/* Plano de aula: cada parte é um campo sempre aberto para escrever */
+.secao-card { padding-bottom: 12px; }
+.secao-card .card-head { margin-bottom: 4px; align-items: center; }
+.secao-card h3 { margin: 0; }
+.salvo-status { font-size: .8rem; color: var(--muted); }
+.secao-texto {
+  display: block; width: 100%; min-height: 48px; resize: none; overflow: hidden;
+  background: transparent; border: 1px dashed var(--borda); border-radius: 12px;
+  padding: 10px 12px; font-size: 16px; line-height: 1.45; color: var(--texto);
+}
+.secao-texto::placeholder { color: var(--muted); opacity: .8; }
+.secao-texto:focus { background: var(--superficie-2); border-style: solid; }
