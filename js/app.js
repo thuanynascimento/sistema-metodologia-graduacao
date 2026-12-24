@@ -395,8 +395,8 @@ function telaMes(t, ym) {
   return `${header(`${nomeTurma(t)} · ${nomeMes(ym)}`, `#/planos/${t}`)}
   <main class="content">
     <section class="card">
-      <div class="card-head"><h2>Tema do mês</h2><button class="edit-btn" data-tema aria-label="Editar tema">✎ Editar</button></div>
-      ${doc?.tema ? `<p class="tocavel" data-tema>${nl2br(doc.tema)}</p>` : '<p class="muted tocavel" data-tema>Toque aqui para escrever o tema ou objetivo do mês (ex.: guarda fechada, quedas…).</p>'}
+      <div class="card-head"><h2><label for="mes-tema">Tema do mês</label></h2><span class="salvo-status" id="st-mes-tema"></span></div>
+      <textarea class="secao-texto" id="mes-tema" rows="1" data-tipo="mes" data-turma="${t}" data-mes="${ym}" data-campo="tema" placeholder="Toque aqui para escrever o tema ou objetivo do mês (ex.: guarda fechada, quedas…)">${esc(doc?.tema || '')}</textarea>
     </section>
     ${semanasDoMes(ym).map((w) => {
       const ini = diaISO(ym, w.ini);
@@ -409,10 +409,10 @@ function telaMes(t, ym) {
       return `<section class="card semana ${atual ? 'atual' : ''}">
         <div class="card-head">
           <div><h2>Semana ${w.n}</h2><span class="muted small">${w.ini === w.fim ? '' : `${String(w.ini).padStart(2, '0')} a `}${String(w.fim).padStart(2, '0')}/${mm}${atual ? ' · <b class="tag">Esta semana</b>' : ''}</span></div>
-          <button class="edit-btn" data-resumo="${w.chave}" data-num="${w.n}" aria-label="Editar o que foi feito na semana ${w.n}">✎ Editar</button>
+          <span class="salvo-status" id="st-mes-sem-${w.chave}"></span>
         </div>
-        <h3>O que foi feito</h3>
-        ${resumo ? `<p class="tocavel" data-resumo="${w.chave}" data-num="${w.n}">${nl2br(resumo)}</p>` : `<p class="muted small tocavel" data-resumo="${w.chave}" data-num="${w.n}">Ainda sem resumo. Toque aqui para anotar o que foi trabalhado nesta semana.</p>`}
+        <h3><label for="mes-sem-${w.chave}">O que foi feito</label></h3>
+        <textarea class="secao-texto" id="mes-sem-${w.chave}" rows="1" data-tipo="mes" data-turma="${t}" data-mes="${ym}" data-campo="semanas.${w.chave}" placeholder="Toque aqui para anotar o que foi trabalhado nesta semana…">${esc(resumo)}</textarea>
         ${daSemana.length ? `<div class="list flush aulas">${daSemana.map((p) => `
           <a class="row" href="#/plano/${p.id}">
             <span class="date-chip ${p.data === hoje ? 'today' : ''}">${p.data === hoje ? 'Hoje' : `${diaSemana(p.data)} ${p.data.slice(8)}`}</span>
@@ -502,7 +502,7 @@ function telaPlano(id) {
       <button class="aba nova" id="nova-aba">+ Aba</button>
     </nav>
     ${SECOES_PLANO.map(([k, nome]) => `<section class="card secao-card">
-      <div class="card-head"><h3><label for="sec-${k}">${nome}</label></h3><span class="salvo-status" id="st-${k}"></span></div>
+      <div class="card-head"><h3><label for="sec-${k}">${nome}</label></h3><span class="salvo-status" id="st-sec-${k}"></span></div>
       <textarea class="secao-texto" id="sec-${k}" rows="1" data-plano-id="${p.id}" data-aba="${atual}" data-secao="${k}" placeholder="Toque aqui para escrever…">${esc(c[k] || '')}</textarea>
     </section>`).join('')}
     <section class="card" id="midias"></section>
@@ -921,28 +921,45 @@ const soltou = () => {
 document.addEventListener('pointerup', soltou, true);
 document.addEventListener('pointercancel', soltou, true);
 function crescer(ta) { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight}px`; }
-function statusSecao(ta, txt) { const el = document.getElementById(`st-${ta.dataset.secao}`); if (el) el.textContent = txt; }
+function statusSecao(ta, txt) { const el = document.getElementById(`st-${ta.id}`); if (el) el.textContent = txt; }
+// O documento do mês é criado só uma vez, mesmo se dois salvamentos chegarem juntos.
+const criandoMes = {};
+function docMesId(t, ym) {
+  const doc = docDoMes(t, ym);
+  if (doc) return Promise.resolve(doc.id);
+  return (criandoMes[`${t}/${ym}`] ||= garantirDocMes(t, ym).finally(() => setTimeout(() => delete criandoMes[`${t}/${ym}`], 3000)));
+}
 async function salvarSecao(ta) {
   clearTimeout(edicao.timers[ta.id]);
-  const { planoId, aba, secao } = ta.dataset;
-  const p = aulas().find((x) => x.id === planoId);
-  if (!p) return;
   const texto = ta.value;
-  if ((conteudoAba(p, aba)[secao] || '') === texto) return;
+  if (ta.dataset.ultimo === texto) return; // nada mudou desde o último salvamento
+  ta.dataset.ultimo = texto;
   statusSecao(ta, 'Salvando…');
-  const patch = aba === ABA_PRINCIPAL
-    ? { [secao]: texto }
-    : { abas: (p.abas || []).map((a) => (a.id === aba ? { ...a, [secao]: texto } : a)) };
   try {
-    await store.update('planos', planoId, patch);
+    if (ta.dataset.tipo === 'mes') {
+      // Tema do mês ou "O que foi feito" de uma semana.
+      const id = await docMesId(ta.dataset.turma, ta.dataset.mes);
+      await store.update('planos', id, { [ta.dataset.campo]: texto });
+    } else {
+      // Uma parte do plano de aula (na aba aberta).
+      const { planoId, aba, secao } = ta.dataset;
+      const p = aulas().find((x) => x.id === planoId);
+      if (!p) return;
+      const patch = aba === ABA_PRINCIPAL
+        ? { [secao]: texto }
+        : { abas: (p.abas || []).map((a) => (a.id === aba ? { ...a, [secao]: texto } : a)) };
+      await store.update('planos', planoId, patch);
+    }
     statusSecao(ta, 'Salvo ✓');
   } catch (e) {
+    delete ta.dataset.ultimo; // deixa tentar de novo
     statusSecao(ta, '');
     salvar(Promise.reject(e));
   }
 }
 function bindSecoes() {
   app.querySelectorAll('.secao-texto').forEach((ta) => {
+    ta.dataset.ultimo = ta.value;
     crescer(ta);
     ta.addEventListener('input', () => {
       crescer(ta);
@@ -1121,15 +1138,7 @@ function bind(rota, param) {
     const t = param;
     const ym = param2;
     if (!turmaValida(t)) return;
-    app.querySelectorAll('[data-tema]').forEach((b) => (b.onclick = () => formTexto('Tema do mês', docDoMes(t, ym)?.tema || '', 'Ex.: Guarda fechada e raspagens', async (tema) => {
-      try { const id = await garantirDocMes(t, ym); await salvar(store.update('planos', id, { tema }), 'Tema salvo'); } catch (e) { salvar(Promise.reject(e)); }
-    })));
-    app.querySelectorAll('[data-resumo]').forEach((b) => (b.onclick = () => {
-      const n = b.dataset.resumo;
-      formTexto(`Semana ${b.dataset.num}: o que foi feito`, docDoMes(t, ym)?.semanas?.[n] || '', 'Ex.: Revisamos passagem de guarda; rola específico de guarda fechada; kids treinaram quedas.', async (texto) => {
-        try { const id = await garantirDocMes(t, ym); await salvar(store.update('planos', id, { [`semanas.${n}`]: texto }), 'Semana salva'); } catch (e) { salvar(Promise.reject(e)); }
-      });
-    }));
+    bindSecoes();
     app.querySelectorAll('[data-add-aula]').forEach((b) => (b.onclick = () => formPlano(null, false, b.dataset.addAula, t)));
     $('#excluir-mes')?.addEventListener('click', async () => {
       const qtd = aulas(t).filter((p) => p.data?.startsWith(ym)).length;
@@ -1314,9 +1323,10 @@ function render() {
   param2 = p2 || null;
   // Endereço antigo #/mes/AAAA-MM (sem turma): abre na turma escolhida por último.
   if (rota === 'mes' && /^\d{4}-\d{2}$/.test(param || '')) { location.replace(`#/mes/${ui.turma}/${param}`); return; }
-  if (rota === 'plano' && edicao.dedoNaTela) { edicao.renderAposToque = true; return; }
+  const telaDeEscrever = rota === 'plano' || rota === 'mes';
+  if (telaDeEscrever && edicao.dedoNaTela) { edicao.renderAposToque = true; return; }
   // Digitando no plano: não redesenha agora (o teclado fecharia); redesenha quando sair do campo.
-  if (rota === 'plano' && (edicao.saindo || (document.activeElement?.classList?.contains('secao-texto') && app.contains(document.activeElement)))) {
+  if (telaDeEscrever && (edicao.saindo || (document.activeElement?.classList?.contains('secao-texto') && app.contains(document.activeElement)))) {
     edicao.renderPendente = true;
     return;
   }
