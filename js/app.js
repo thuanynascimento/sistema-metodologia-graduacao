@@ -303,7 +303,9 @@ function escolherTurma(t) {
   ui.turma = t;
   localStorage.setItem('wisebjj:turma', t);
 }
-const aulas = (t) => data.planos.filter((p) => p.tipo !== 'mes' && (!t || turmaDe(p) === t));
+const aulas = (t) => data.planos.filter((p) => !p.tipo && (!t || turmaDe(p) === t));
+// Lembrete para os professores (um só, aparece no topo de Planos de aula). Fica na coleção planos, com tipo 'recado'.
+const recadoDoc = () => data.planos.find((p) => p.tipo === 'recado');
 const docsMes = (t) => data.planos.filter((p) => p.tipo === 'mes' && turmaDe(p) === t);
 const docDoMes = (t, ym) => docsMes(t).find((m) => m.mes === ym);
 const mesAtual = () => hojeISO().slice(0, 7);
@@ -366,6 +368,7 @@ function telaPlanos(turmaParam) {
   return `${header('Planos de aula')}
   <main class="content">
     ${abasTurma(t)}
+    ${recadoHtml()}
     ${meses.length ? `<div class="list">${meses.map((ym) => {
       const doc = docDoMes(t, ym);
       const qtd = aulas(t).filter((p) => p.data?.startsWith(ym)).length;
@@ -383,6 +386,15 @@ function telaPlanos(turmaParam) {
   </main>
   <button class="fab" id="add-mes" aria-label="Novo mês">+</button>
   ${tabbar('planos')}`;
+}
+
+function recadoHtml() {
+  const r = recadoDoc();
+  return `<section class="card recado">
+    <div class="card-head"><h2><label for="recado-texto">📌 Lembrete para os professores</label></h2><span class="salvo-status" id="st-recado-texto"></span></div>
+    <textarea class="secao-texto" id="recado-texto" rows="1" data-tipo="recado" placeholder="Toque aqui para escrever um lembrete (ex.: graduação dia 20, trazer as fichas…)">${esc(r?.texto || '')}</textarea>
+    ${r?.texto ? `<p class="muted small recado-quem">Atualizado por ${esc(r.autor || '—')} em ${fmtQuando(r.atualizadoEm)}</p>` : ''}
+  </section>`;
 }
 
 function telaMes(t, ym) {
@@ -936,7 +948,10 @@ async function salvarSecao(ta) {
   ta.dataset.ultimo = texto;
   statusSecao(ta, 'Salvando…');
   try {
-    if (ta.dataset.tipo === 'mes') {
+    if (ta.dataset.tipo === 'recado') {
+      const id = recadoDoc()?.id || await (criandoMes.recado ||= store.add('planos', { tipo: 'recado', texto: '' }));
+      await store.update('planos', id, { texto });
+    } else if (ta.dataset.tipo === 'mes') {
       // Tema do mês ou "O que foi feito" de uma semana.
       const id = await docMesId(ta.dataset.turma, ta.dataset.mes);
       await store.update('planos', id, { [ta.dataset.campo]: texto });
@@ -1132,7 +1147,7 @@ function bind(rota, param) {
     };
   }
 
-  if (rota === 'planos') $('#add-mes').onclick = () => formMes(ui.turma);
+  if (rota === 'planos') { $('#add-mes').onclick = () => formMes(ui.turma); bindSecoes(); }
 
   if (rota === 'mes') {
     const t = param;
@@ -1323,7 +1338,7 @@ function render() {
   param2 = p2 || null;
   // Endereço antigo #/mes/AAAA-MM (sem turma): abre na turma escolhida por último.
   if (rota === 'mes' && /^\d{4}-\d{2}$/.test(param || '')) { location.replace(`#/mes/${ui.turma}/${param}`); return; }
-  const telaDeEscrever = rota === 'plano' || rota === 'mes';
+  const telaDeEscrever = rota === 'plano' || rota === 'mes' || rota === 'planos';
   if (telaDeEscrever && edicao.dedoNaTela) { edicao.renderAposToque = true; return; }
   // Digitando no plano: não redesenha agora (o teclado fecharia); redesenha quando sair do campo.
   if (telaDeEscrever && (edicao.saindo || (document.activeElement?.classList?.contains('secao-texto') && app.contains(document.activeElement)))) {

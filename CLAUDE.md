@@ -29,7 +29,7 @@ App de celular **interno e gratuito** para os professores de uma academia de jiu
 - **Acesso:** a administradora é definida só nas regras. Quem cria conta e não está liberado vê "Aguardando liberação", e o pedido vai para `pedidos`. A administradora aprova em **⋯ → Gerenciar acessos** (ou pelo aviso laranja na aba Faixas), pode liberar um e-mail antes ou remover alguém.
 - **Planos de aula por turma e mês:** abas **Kids 1 | Kids 2 | Adulto** no topo (#/planos/<turma>; o app lembra a última turma escolhida). Cada turma tem seus próprios meses. Cada mês (#/mes/<turma>/AAAA-MM) tem o tema do mês e as semanas **só de segunda a sexta** (pedido da dona: sábado e domingo não contam; ex.: semana 3 de dez/2026 = 14 a 18). Planos marcados no fim de semana aparecem na semana anterior. O resumo fica em `semanas.<chave>`, onde chave = número da semana de segunda a domingo (como antes, para não perder resumos). Cada semana tem o resumo "O que foi feito" e os planos de aula daquela semana (pela data).
 - **Posições, vídeos e fotos no plano de aula:** área "Posições e vídeos" em cada plano. Posição = {nome, detalhes, botão **▶ Ver vídeo**}. A dona quer **o próprio vídeo (gravado ou da galeria)** e **escolheu o Cloudinary gratuito** (não quis cadastrar cartão no Firebase Blaze). Upload *unsigned* direto do celular (`js/cloudinary-config.js`: cloudName + uploadPreset; vazio = só link), limite de 100 MB; a reprodução usa MP4 `q_auto,vc_auto` com o original como reserva. Também aceita link do YouTube/Drive. Fotos: reduzidas no aparelho, salvas no Firestore. Excluir no app não apaga o arquivo do Cloudinary.
-- Ao mudar arquivos do app, aumente a versão de `CACHE` em `sw.js` (hoje `wisebjj-v15`).
+- Ao mudar arquivos do app, aumente a versão de `CACHE` em `sw.js` (hoje `wisebjj-v16`).
 - `GUIA.md`: passo a passo para a dona (Firebase, Pages, instalar, liberar pessoas).
 
 ## Histórico
@@ -47,5 +47,6 @@ App de celular **interno e gratuito** para os professores de uma academia de jiu
 10. Semanas contadas só de segunda a sexta.
 11. Plano de aula: cada parte (aquecimento, técnica...) é um campo sempre aberto na própria tela, em qualquer aba; salva sozinho (1 s após parar de digitar, ao sair do campo, ao trocar de aba/tela). Enquanto alguém digita, a tela não é redesenhada (evita fechar o teclado); espera 450 ms depois de sair do campo. Cabeçalho (título, data, turma) abre janela ao tocar. Janelas não abrem o teclado sozinhas.
 12. Tela do mês também com campos sempre abertos: Tema do mês e "O que foi feito" de cada semana, salvando sozinho (mesmo sistema do plano: classe `secao-texto`, `data-tipo="mes"`).
+13. Lembrete para os professores: cartão laranja "📌 Lembrete para os professores" no topo de Planos de aula (o mesmo nas 3 turmas), campo sempre aberto que salva sozinho. Documento único em `planos` com `tipo: "recado"`, campo `texto` (por isso `aulas()` agora pega só documentos sem `tipo`).
 
 Próximo passo da dona: criar a conta de administradora no app, instalar no celular, compartilhar o link e aprovar o outro professor.

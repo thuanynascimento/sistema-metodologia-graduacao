@@ -405,3 +405,9 @@ body.modal-aberto { overflow: hidden; }
 }
 .secao-texto::placeholder { color: var(--muted); opacity: .8; }
 .secao-texto:focus { background: var(--superficie-2); border-style: solid; }
+
+/* Lembrete para os professores (topo de Planos de aula) */
+.recado { border: 1.5px solid var(--laranja); background: rgba(242, 138, 60, .08); }
+.recado h2 { color: var(--laranja); }
+.recado .secao-texto { font-weight: 600; }
+.recado-quem { margin: 8px 2px 0; }
