@@ -1450,5 +1450,18 @@ store.init((user) => {
 });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Busca versões novas do app ao abrir e ao voltar para o app; quando chega uma, recarrega sozinho.
+  const teveControlador = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+  let recarregou = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!teveControlador || recarregou) return; // primeira instalação: não precisa recarregar
+    const recarregar = () => { if (recarregou) return; recarregou = true; sairDaEdicao(); location.reload(); };
+    // Não recarrega no meio de uma digitação: espera a pessoa sair do campo.
+    const ativo = document.activeElement;
+    if (ativo && /^(INPUT|TEXTAREA|SELECT)$/.test(ativo.tagName)) ativo.addEventListener('blur', () => setTimeout(recarregar, 300), { once: true });
+    else if (!modalRoot.innerHTML) recarregar(); // com uma janela aberta, a versão nova entra na próxima abertura
+  });
 }

@@ -1,6 +1,6 @@
 // Service worker: deixa o app abrir rápido e funcionar sem internet.
 // Os dados (Firestore) têm cache próprio; aqui guardamos só os arquivos do app.
-const CACHE = 'wisebjj-v16';
+const CACHE = 'wisebjj-v17';
 const ARQUIVOS = [
   './',
   'index.html',
@@ -18,7 +18,7 @@ const ARQUIVOS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARQUIVOS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -33,8 +33,13 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  // cache: 'no-cache' faz o celular conferir com o servidor se há versão nova
+  // (sem isso, o GitHub deixa o arquivo antigo guardado por até 10 minutos).
+  const pedido = e.request.mode === 'navigate'
+    ? new Request(e.request.url, { cache: 'no-cache', credentials: 'same-origin' })
+    : new Request(e.request, { cache: 'no-cache' });
   e.respondWith(
-    fetch(e.request)
+    fetch(pedido)
       .then((res) => {
         const copia = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copia));
